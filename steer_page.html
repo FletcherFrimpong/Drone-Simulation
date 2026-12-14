@@ -1,0 +1,143 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Fly the drone</title>
+<style>
+*{box-sizing:border-box}html,body{height:100%}
+body{margin:0;color:#f2f2f3;font:12px Inter,-apple-system,sans-serif;overflow:hidden;background:#8d8f9a}
+#back{position:fixed;inset:-40px;background:#8d8f9a center/cover;filter:blur(26px) saturate(.8) brightness(.95)}
+#fit{position:fixed;left:0;top:0;width:1087px;height:678px;transform-origin:0 0}
+#board{position:absolute;inset:22px 28px;background:#0b0b0c;border-radius:26px;display:grid;grid-template-columns:56px 1fr 27%;grid-template-rows:58% 1fr;gap:12px;padding:14px 14px 14px 0}
+svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#rail{grid-row:1/3;display:flex;flex-direction:column;align-items:center;padding:10px 0 6px;color:#8b8b90}
+#rail b{font:italic 800 13px Inter,-apple-system,sans-serif;color:#fff;letter-spacing:.02em;margin-bottom:34px}
+#rail i{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;margin-bottom:6px}
+#rail i svg{width:16px;height:16px}
+#rail i.on{background:#fff;color:#0b0b0c}
+#rail hr{width:22px;border:0;border-top:1px solid #2a2a2d;margin:10px 0 14px}
+#rail .me{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#c9a27a,#6b4a34);margin-top:auto;margin-bottom:22px}
+.card{background:#1b1b1d;border-radius:20px;position:relative;overflow:hidden}
+/* video */
+#video{background:#000}
+#g3d{position:absolute;inset:0;display:none;background:#111}#g3d gmp-map-3d{position:absolute;inset:0;width:100%;height:100%}#g3dmsg{position:absolute;left:0;right:0;top:46%;text-align:center;font-size:13px;color:#c9c9cd;z-index:2;padding:0 60px}
+#view{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center 58%}
+button,.tap{cursor:pointer;user-select:none;-webkit-user-select:none}
+.tap:active,.rb:active{filter:brightness(1.5)}
+.rb small{display:block;font-size:7px;color:#8b8b90;margin-top:1px}
+.rb{text-align:center;line-height:1}
+#strip{position:absolute;left:0;top:0;bottom:0;width:19%;min-width:120px;background:rgba(150,150,155,.42);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);padding:18px 14px;display:flex;flex-direction:column}
+.badge{align-self:flex-start;border:1.5px solid #fff;border-radius:7px;padding:6px 12px;font-weight:700;font-size:11px;letter-spacing:.06em}
+#strip .amber{color:#ffd45a;font-weight:700;font-size:10.5px;letter-spacing:.08em;margin:18px 0 16px}
+#strip small{font-size:8px;letter-spacing:.12em;color:#eee;display:block;margin-bottom:5px}
+#strip .lvl{height:2px;background:rgba(255,255,255,.35);position:relative;margin-bottom:10px}
+#strip .lvl:after{content:"";position:absolute;left:0;top:0;height:2px;width:var(--w,0%);background:#fff}
+.chip{display:inline-flex;align-items:center;gap:5px;border:1px solid rgba(255,255,255,.55);border-radius:5px;padding:3px 7px;font-size:9px;font-weight:700;margin:0 6px 8px 0;min-width:34px}
+.chip:before{content:"";width:5px;height:5px;border-radius:50%;background:var(--c)}
+#hist{margin-top:auto;border:1.5px solid #fff;border-top:0;border-radius:2px;padding:0 5px;position:relative}
+#hist span{position:absolute;left:5px;top:-6px;font-weight:700;font-size:10px}
+#hist:before,#hist:after{content:"";position:absolute;top:0;width:8px;border-top:1.5px solid #fff}
+#hist:before{left:0}#hist:after{right:0}
+#hist svg{display:block;width:100%;height:46px;margin-top:10px}
+.grid{position:absolute;left:19%;right:0;top:0;bottom:0;background:linear-gradient(90deg,transparent calc(33.3% - 1px),rgba(255,255,255,.35) 33.3%,transparent calc(33.3% + 1px),transparent calc(66.6% - 1px),rgba(255,255,255,.35) 66.6%,transparent calc(66.6% + 1px)),linear-gradient(180deg,transparent calc(33.3% - 1px),rgba(255,255,255,.35) 33.3%,transparent calc(33.3% + 1px),transparent calc(66.6% - 1px),rgba(255,255,255,.35) 66.6%,transparent calc(66.6% + 1px))}
+#hor{position:absolute;left:52%;top:47%;width:86px;height:2.5px;background:#fff;transform:rotate(-9deg)}
+#hor:after{content:"";position:absolute;left:36px;top:-6px;width:10px;height:10px;border-radius:50%;border:2.5px solid #fff;background:rgba(0,0,0,.2)}
+#focus{position:absolute;left:66%;top:44%;width:44px;height:44px;border:1.5px solid #f2d64b}
+#topr{position:absolute;right:14px;top:14px;display:flex;gap:8px}
+#topr div{background:#111;border-radius:8px;height:32px;padding:0 13px;display:flex;align-items:center;gap:8px;font-weight:600;font-size:11px}
+#topr u{width:8px;height:8px;border-radius:50%;background:#ff4136}
+#topr s{width:3px;height:11px;background:#ff4136;box-shadow:6px 0 #ff4136;margin-right:6px}
+/* right top */
+#info{padding:22px 22px 18px}
+#info h2{margin:0;font-size:17px;font-weight:700}#info h2+p{margin:6px 0 0;font-size:10px;color:#9a9aa0}
+#info .dr{position:absolute;right:20px;top:20px;width:56px;color:#e9e9ea}
+#info .line{display:flex;justify-content:space-between;align-items:baseline;font-weight:600;font-size:12.5px;margin-top:22px}
+#info .line b{font-size:13px}#info .amber{color:#ffd45a}
+#info small{color:#77777d;font-size:9.5px;display:block;margin-top:4px}
+.track{height:2px;background:#3a3a3e;position:relative;margin-top:13px}
+.track:before{content:"";position:absolute;left:0;top:0;height:2px;background:#fff;width:var(--w)}
+.track:after{content:"";position:absolute;left:var(--w);top:-4px;width:10px;height:10px;border-radius:50%;background:#fff;margin-left:-5px}
+#slide{display:flex;align-items:center;gap:12px;margin-top:22px}
+#slide em{width:30px;height:30px;border-radius:50%;background:#2c2c2f;display:grid;place-items:center;font:600 9px Inter,-apple-system,sans-serif;flex:none}
+#slide .track{flex:1;margin:0}
+#round{display:flex;justify-content:center;gap:16px;margin-top:20px}
+.rb{width:42px;height:42px;border-radius:50%;background:#2c2c2f;display:grid;place-items:center;font:700 8.5px Inter,-apple-system,sans-serif;letter-spacing:.04em;position:relative}
+.rb svg{width:16px;height:16px}
+#round .rb:after{content:attr(data-l);position:absolute;top:47px;font:500 8.5px Inter,-apple-system,sans-serif;color:#8b8b90;white-space:nowrap}
+/* bottom left */
+#ctl{padding:16px 18px;display:grid;grid-template-columns:23% 1fr auto;grid-template-rows:auto 1fr;gap:12px 18px}
+#tabs{grid-column:1/3;display:flex;align-items:center;gap:18px}
+#tabs .tg{background:#111;border-radius:9px;padding:3px;display:flex}
+#tabs .tg b{padding:6px 14px;border-radius:7px;font-size:11px;font-weight:600;color:#8b8b90;display:flex;gap:7px;align-items:center}
+#tabs .tg b.on{background:#2e2e31;color:#fff}
+#tabs .tg svg{width:12px;height:12px}
+.sig{display:flex;align-items:center;gap:8px;font-size:9px;color:#9a9aa0}
+.sig em{font:700 9px Inter,-apple-system,sans-serif;background:#2e2e31;border-radius:5px;padding:4px 7px;color:#fff}
+.sig i{width:44px;height:7px;opacity:.9}
+.sig i{background:repeating-linear-gradient(90deg,#d9d9db 0 3px,transparent 3px 5px) 0/var(--w,100%) no-repeat,repeating-linear-gradient(90deg,#4a4a4e 0 3px,transparent 3px 5px)}
+#map{border-radius:13px;border:1.5px solid #3a3a3e;background:#242427;position:relative;overflow:hidden;min-height:104px}
+#map canvas{position:absolute;inset:0;width:100%;height:100%}
+#map span{position:absolute;left:8px;bottom:7px;font-size:7.5px;letter-spacing:.14em;color:#8b8b90}
+#stats{display:grid;grid-template-columns:1fr 1fr 1.15fr;gap:0 16px;align-content:space-between}
+#stats div{border-left:1px solid #323236;padding-left:12px}
+#stats div:first-child{border:0;padding-left:0}
+#stats small{display:block;font-size:7.5px;letter-spacing:.14em;color:#77777d;margin-bottom:4px}
+#stats b{display:block;font-size:13.5px;font-weight:600;margin-bottom:12px}
+#stats p{margin:0 0 9px;font-size:10.5px;color:#66666c;font-weight:600}#stats p.on{color:#fff}
+#pad{grid-row:1/3;grid-column:3;display:flex;flex-direction:column;align-items:center;justify-content:space-between}
+#pad .two{display:flex;gap:12px}
+#dp{width:118px;height:118px;border-radius:50%;background:#2c2c2f;position:relative;display:grid;place-items:center}
+#dp:before{content:"";width:52px;height:52px;border-radius:50%;background:#19191b}
+#dp svg{position:absolute;width:14px;height:14px}
+#dp span{position:absolute;font-size:7.5px;color:#b5b5ba}
+/* compass */
+#comp{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12px}
+#deg{background:#3d8fd6;border-radius:7px;padding:5px 12px;font-weight:700;font-size:12px;margin-bottom:8px}
+#dial{width:min(62%,150px);aspect-ratio:1;border-radius:50%;background:#0d0d0e;border:1px solid #333;position:relative;
+ background-image:repeating-conic-gradient(from -0.6deg,#bdbdc2 0 1.2deg,transparent 1.2deg 10deg);}
+#dial:before{content:"";position:absolute;inset:9px;border-radius:50%;background:#131314}
+#dial b{position:absolute;font:700 10px Inter,-apple-system,sans-serif;z-index:1}
+#dial i{position:absolute;left:50%;top:50%;width:0;height:0;z-index:1;border-left:6px solid transparent;border-right:6px solid transparent;border-bottom:30px solid #fff;transform:translate(-50%,-78%) rotate(13deg);transform-origin:50% 78%}
+#dial u{position:absolute;inset:24%;border-radius:50%;border:1px solid #2e2e31}
+#comp small{margin-top:9px;font-size:8px;letter-spacing:.08em;color:#77777d}
+#comp .rd{position:absolute;left:14%;top:52%;width:5px;height:5px;border-radius:50%;background:#ff4136}
+</style></head><body><div id="back"></div>
+<div id="fit"><div id="board">
+ <div id="rail"><b>R101</b>
+  <i class="tap" data-c="home" title="Fly home (H)"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/></svg></i>
+  <i class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></i>
+  <i class="tap" id="railview" title="Switch view (V)"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/></svg></i>
+  <i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M5 5l4.5 4.5M19 5l-4.5 4.5M5 19l4.5-4.5M19 19l-4.5-4.5"/></svg></i>
+  <hr>
+  <i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg></i>
+  <i><svg viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0112 0v6l2 2H4zM10 21h4"/></svg></i>
+  <i><svg viewBox="0 0 24 24"><path d="M5 21V4h12l-2 4 2 4H5"/></svg></i>
+  <span class="me"></span>
+  <i class="tap" data-c="land" title="Land (L)"><svg viewBox="0 0 24 24"><path d="M12 3v9M6.5 7a8 8 0 1011 0"/></svg></i></div>
+
+ <div id="video" class="card"><img id="view" alt=""><div id="g3d"><span id="g3dmsg">Loading the real city…</span></div><div class="grid"></div>
+  <div id="strip"><span class="badge" id="badge">LIVE</span><div class="amber" id="amber">CONNECTING</div>
+   <small>TILT</small><div class="lvl" id="lvl"></div><span class="chip" id="tilt" style="--c:#fff;align-self:flex-start;margin-bottom:16px">0°</span>
+   <div><span class="chip tap" data-c="takeoff" title="Take off" style="--c:#ff5a4d">T</span><span class="chip tap" data-c="land" title="Land" style="--c:#59d37a">L</span><br><span class="chip tap" data-c="home" title="Fly home" style="--c:#5b8dff">H</span><span class="chip tap" data-c="hold" title="Stop and hold (Space)" style="--c:#f2d64b">␣</span></div>
+   <div id="hist"><span id="hval">H 0.0</span><svg viewBox="0 0 100 46" preserveAspectRatio="none"><path id="hpath" d="M0 46H100z" fill="#fff"/></svg></div></div>
+  <div id="hor"></div><div id="focus"></div>
+  <div id="topr"><div class="tap" data-c="hold" title="Stop and hold (Space)"><s></s>HOLD</div><div><u></u><span id="timer">00:00</span></div></div></div>
+
+ <div id="info" class="card"><h2>X500 Quadcopter</h2><p>Simulated · Aberdeen beach, live feed</p>
+  <svg class="dr" viewBox="0 0 56 26"><path d="M4 6h14M38 6h14M11 6v5M45 6v5M11 11h34l-5 6H16zM22 17l-3 6M34 17l3 6" stroke-width="1.6"/></svg>
+  <div class="line">Battery status<b class="amber" id="bat">–</b></div><small id="motors">waiting for the drone</small>
+  <div class="line">Height<b id="hbig">–</b></div><div class="track" id="htrack" style="--w:0%"></div>
+  <div id="slide"><em>SPD</em><div class="track" id="strack" style="--w:0%"></div><em id="sval">0.0</em></div>
+  <div id="round"><div class="rb tap" data-c="takeoff" data-l="Take off"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></div><div class="rb tap" data-c="home" data-l="Fly home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 10v9h12v-9"/></svg></div><div class="rb tap" data-c="land" data-l="Land"><svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg></div></div></div>
+
+ <div id="ctl" class="card">
+  <div id="tabs"><div class="tg tap" id="swap" title="Switch view (V)"><b class="on" id="tdrone" data-v="drone"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M5 5l4.5 4.5M19 5l-4.5 4.5M5 19l4.5-4.5M19 19l-4.5-4.5"/></svg>Drone</b><b id="tcam" data-v="camera"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="12" rx="2"/><circle cx="12" cy="13" r="3"/></svg>Camera</b><b id="treal" data-v="real"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>Real city</b></div>
+   <div class="sig"><em>GPS</em><i id="gpsbar"></i></div><div class="sig"><em>BAT</em><i id="batbar"></i></div></div>
+  <div id="map"><canvas id="mapc"></canvas><span id="maplbl">ABERDEEN BEACH</span></div>
+  <div id="stats"><div><small>SPEED</small><b id="spd">–</b><small>HEIGHT</small><b id="hgt">–</b><small>FLIGHT TIME</small><b id="ft" style="margin:0">–</b></div>
+   <div><small>EAST</small><b id="east">–</b><small>NORTH</small><b id="north">–</b><small>FACING</small><b id="face" style="margin:0">–</b></div>
+   <div id="modes"><small>MODE</small><p data-m="POSITION">POSITION</p><p data-m="HOLD">HOLD</p><p data-m="RETURN">RETURN</p><p data-m="LAND" style="margin:0">LAND</p></div></div>
+  <div id="pad"><div class="two"><div class="rb tap" data-k="KeyW" title="Climb (W)">UP<small>W</small></div><div class="rb tap" data-k="KeyS" title="Descend (S)">DOWN<small>S</small></div></div>
+   <div id="dp"><svg class="tap" data-k="ArrowUp" style="top:6px;left:45px;padding:6px;width:28px;height:28px" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg><svg class="tap" data-k="ArrowDown" style="bottom:6px;left:45px;padding:6px;width:28px;height:28px" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg><svg class="tap" data-k="ArrowLeft" style="left:6px;top:45px;padding:6px;width:28px;height:28px" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg><svg class="tap" data-k="ArrowRight" style="right:6px;top:45px;padding:6px;width:28px;height:28px" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg><span style="top:34px">forward</span><span style="bottom:34px">back</span></div></div></div>
+
+ <div id="comp" class="card"><div id="deg">–</div>
+  <div id="dial"><u></u><b style="left:50%;top:14%;transform:translateX(-50%)">N</b><b style="left:50%;bottom:14%;transform:translateX(-50%)">S</b><b style="left:15%;top:50%;transform:translateY(-50%)">W</b><b style="right:15%;top:50%;transform:translateY(-50%)">E</b><i id="needle"></i></div>
+  <small id="coords">–</small></div>
+</div></div>
+<script src="/gkey.js"></script><script src="/steer_page.js"></script></body></html>

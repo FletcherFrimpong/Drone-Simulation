@@ -1,0 +1,23 @@
+# The autopilot and simulator: its own repository, 12 GB. The built world is written inside it by build_real_world.py.
+PX4-Autopilot/
+# Python environments
+.venv/
+.camvenv/
+__pycache__/
+.ruff_cache/
+# Secrets: the Google Maps key for the "Real city" view
+.google_maps_key
+*.key
+.env
+# Downloads and generated files. Do NOT publish these: they hold other people's imagery
+# (Esri aerial photos, Google Street View screenshots) kept for private study only.
+cache/
+maps/
+pictures/
+audit/
+survey/shots/
+survey/zones/*.jpg
+# Logs
+*.log
+# Simulator pictures used in the design mock-ups: they show the aerial photo
+designs/*.jpg

@@ -1,0 +1,192 @@
+// The steering page's behaviour. steer.py serves this file fresh on every load, so edits here need only a page reload.
+const $ = id => document.getElementById(id);
+const CAM = 'http://localhost:8090/';
+
+// keep the whole board the same shape as the design, scaled to fit the window
+const fit = () => {
+  const k = Math.min(innerWidth / 1087, innerHeight / 678);
+  $('fit').style.transform = `translate(${(innerWidth - 1087 * k) / 2}px, ${(innerHeight - 678 * k) / 2}px) scale(${k})`;
+};
+addEventListener('resize', fit); fit();
+
+const post = (path, body) => fetch(path, {method: 'POST', body: JSON.stringify(body)}).catch(() => {});
+
+// ---- the pictures: the drone seen from just behind, what its own camera sees, or the real city (Google's 3D model)
+const views = ['drone', 'camera'].concat(window.GKEY ? ['real'] : []);
+let view = views.includes(localStorage.getItem('view')) ? localStorage.getItem('view') : 'drone', chase = view !== 'camera';
+const real = { map: null, mark: null, want: null, now: null };
+const show = () => {
+  chase = view !== 'camera';
+  $('view').src = view === 'real' ? '' : CAM + (chase ? 'chase' : 'video') + '?' + Date.now();   // a fresh connection every time, so a picture that stalled (simulator restarted) comes back
+  $('view').style.visibility = view === 'real' ? 'hidden' : '';
+  $('g3d').style.display = view === 'real' ? 'block' : 'none';
+  $('tdrone').classList.toggle('on', view === 'drone');
+  $('tcam').classList.toggle('on', view === 'camera');
+  $('treal').classList.toggle('on', view === 'real');
+  if (view === 'real') startReal();
+};
+const swap = () => { view = views[(views.indexOf(view) + 1) % views.length]; localStorage.setItem('view', view); show(); };
+$('swap').onclick = e => { const b = e.target.closest('b'); if (b && views.includes(b.dataset.v)) { view = b.dataset.v; localStorage.setItem('view', view); show(); } else swap(); };
+$('railview').onclick = swap;
+$('treal').style.display = window.GKEY ? '' : 'none';
+
+function startReal() {                                            // loads Google's photo-real 3D map once
+  if (real.started) return;
+  real.started = true;
+  window.gReady = async () => {
+    try {
+      const lib = await google.maps.importLibrary('maps3d');
+      real.map = new lib.Map3DElement({ center: { lat: 57.1553, lng: -2.078, altitude: 30 }, range: 60, tilt: 68, heading: 0, mode: lib.MapMode ? lib.MapMode.SATELLITE : 'SATELLITE', defaultUIDisabled: true });
+      $('g3d').append(real.map);
+      const Mark = lib.Marker3DElement;
+      if (Mark) { real.mark = new Mark({ position: { lat: 57.1553, lng: -2.078, altitude: 30 }, altitudeMode: lib.AltitudeMode ? lib.AltitudeMode.RELATIVE_TO_GROUND : 'RELATIVE_TO_GROUND', extruded: true, label: 'DRONE' }); real.map.append(real.mark); }
+      requestAnimationFrame(glide);
+    } catch (e) { $('g3dmsg').textContent = 'Google 3D view did not start: ' + e.message; }
+  };
+  window.gm_authFailure = () => { $('g3dmsg').textContent = 'Google refused the key: check that Maps JavaScript API and Map Tiles API are switched on for it.'; };
+  const s = document.createElement('script');
+  s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(window.GKEY)}&v=beta&libraries=maps3d&loading=async&callback=gReady`;
+  s.onerror = () => { $('g3dmsg').textContent = 'Could not reach Google Maps.'; };
+  document.head.append(s);
+}
+function glide() {                                                // the camera follows the drone smoothly between readings
+  requestAnimationFrame(glide);
+  if (!real.map || !real.want || view !== 'real') return;
+  const n = real.now || (real.now = { ...real.want }), w = real.want, f = 0.12;
+  n.lat += (w.lat - n.lat) * f; n.lon += (w.lon - n.lon) * f; n.height += (w.height - n.height) * f;
+  n.heading += (((w.heading - n.heading) % 360 + 540) % 360 - 180) * f;
+  const at = { lat: n.lat, lng: n.lon, altitude: Math.max(1, n.height) };
+  real.map.center = at; real.map.heading = (n.heading + 360) % 360; real.map.tilt = 70; real.map.range = 38 + n.height * 0.5;
+  if (real.mark) real.mark.position = at;
+  if (!real.shown) { real.shown = true; $('g3dmsg').textContent = ''; }
+}
+show();
+const backdrop = () => { if (view !== 'real') $('back').style.backgroundImage = `url(${CAM}${chase ? 'chase' : 'video'}.jpg?${Date.now()})`; };
+backdrop(); setInterval(backdrop, 8000);
+$('view').onerror = () => { if (view !== 'real') setTimeout(show, 2000); };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) show(); });
+
+// ---- commands and steering
+const down = new Set();
+const cmds = {KeyT: 'takeoff', KeyL: 'land', KeyH: 'home', Space: 'hold'};
+const flying = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;      // a browser shortcut (Cmd+T, Cmd+L ...) is not a flight command
+  if (cmds[e.code]) { e.preventDefault(); if (!e.repeat) post('/cmd', {name: cmds[e.code]}); }
+  if (flying.includes(e.code)) { e.preventDefault(); down.add(e.code); }
+  if (e.code === 'KeyV' && !e.repeat) swap();
+});
+addEventListener('keyup', e => { if (e.key === 'Meta' || e.key === 'Control') down.clear(); else down.delete(e.code); });   // macOS sends no key-up for a key let go while Cmd is held
+addEventListener('blur', () => down.clear());
+document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => post('/cmd', {name: b.dataset.c}));
+document.querySelectorAll('[data-k]').forEach(b => {             // on-screen pad: hold to move, let go to stop
+  b.onpointerdown = e => { e.preventDefault(); down.add(b.dataset.k); };
+  b.onpointerup = b.onpointerleave = b.onpointercancel = () => down.delete(b.dataset.k);
+});
+const key = (plus, minus) => (down.has(plus) ? 1 : 0) - (down.has(minus) ? 1 : 0);
+const dead = v => !Number.isFinite(v) || Math.abs(v) < 0.12 ? 0 : v;
+let wasActive = false;
+setInterval(() => {
+  const s = {forward: key('ArrowUp', 'ArrowDown'), right: key('KeyD', 'KeyA'), up: key('KeyW', 'KeyS'),
+             turn: (key('ArrowRight', 'ArrowLeft') || key('KeyE', 'KeyQ')) * 0.6};
+  const pad = [...navigator.getGamepads()].find(p => p && p.mapping === 'standard' && p.axes.length >= 4);   // only a controller with the usual stick layout
+  if (pad) {
+    const g = {forward: -dead(pad.axes[3]), right: dead(pad.axes[2]), up: -dead(pad.axes[1]), turn: dead(pad.axes[0])};
+    for (const k in g) if (g[k] !== 0) s[k] = g[k];
+  }
+  const active = Object.values(s).some(v => v !== 0);
+  if (active || wasActive) post('/stick', s);       // one last all-zero message tells the drone to stop
+  wasActive = active;
+}, 50);
+
+// ---- live readings
+const heights = [], trail = [];
+let lastSample = 0;
+const clock = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+const pct = (v, max) => `${Math.max(0, Math.min(100, 100 * v / max))}%`;
+
+const mapPhoto = new Image();                                   // the real place from above, with its street names
+let mapInfo = null, mapZoom = +(localStorage.mapZoom || 260);    // metres across the map; click the map to change
+mapPhoto.src = '/map.jpg';
+fetch('/map.json').then(r => r.json()).then(d => mapInfo = d).catch(() => 0);
+$('map').addEventListener('click', () => { mapZoom = { 260: 520, 520: 1400, 1400: 120, 120: 260 }[mapZoom] || 260; localStorage.mapZoom = mapZoom; });
+
+function drawMap(t) {
+  const c = $('mapc'), w = c.width = c.clientWidth * 2, h = c.height = c.clientHeight * 2, x = c.getContext('2d');
+  const span = mapZoom, k = Math.min(w, h) / span, px = (e, n) => [w / 2 + (e - t.east) * k, h / 2 - (n - t.north) * k];
+  const known = mapInfo && mapPhoto.complete && mapPhoto.naturalWidth;
+  if (known) {                                                   // north is up, the drone stays in the middle
+    const H = mapInfo.half, [a, b] = px(-H, H);
+    x.imageSmoothingQuality = 'high';
+    x.drawImage(mapPhoto, a, b, 2 * H * k, 2 * H * k);
+    x.fillStyle = 'rgba(0,0,0,.16)'; x.fillRect(0, 0, w, h);
+    x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
+    for (const p of mapInfo.places) {
+      if (p.road ? span > 700 : span > 1000) continue;           // names only when close enough to read
+      const [u, v] = px(p.e, p.n);
+      if (u < -100 || v < -30 || u > w + 100 || v > h + 30) continue;
+      x.save(); x.translate(u, v); if (p.road) x.rotate(-p.turn * Math.PI / 180);
+      x.font = `${p.road ? 500 : 700} ${p.road ? 19 : 21}px -apple-system,sans-serif`;
+      x.strokeStyle = 'rgba(0,0,0,.8)'; x.lineWidth = 5; x.strokeText(p.t, 0, 0);
+      x.fillStyle = p.road ? '#fff' : '#ffd45a'; x.fillText(p.t, 0, 0);
+      x.restore();
+    }
+  } else {
+    const step = 50;
+    x.strokeStyle = '#34343a'; x.lineWidth = 2; x.beginPath();
+    for (let g = Math.floor((t.east - w / k) / step) * step; g < t.east + w / k; g += step) { const [a] = px(g, 0); x.moveTo(a, 0); x.lineTo(a, h); }
+    for (let g = Math.floor((t.north - h / k) / step) * step; g < t.north + h / k; g += step) { const [, b] = px(0, g); x.moveTo(0, b); x.lineTo(w, b); }
+    x.stroke();
+  }
+  if (trail.length > 1) {
+    x.strokeStyle = known ? '#5ad1ff' : '#8b8b90'; x.lineWidth = 4; x.beginPath();
+    trail.forEach((p, i) => { const [a, b] = px(p[0], p[1]); i ? x.lineTo(a, b) : x.moveTo(a, b); });
+    x.stroke();
+  }
+  if (t.home) {
+    const [a, b] = px(t.home[0], t.home[1]);
+    x.fillStyle = '#ffd45a'; x.beginPath(); x.arc(a, b, 13, 0, 7); x.fill();
+    x.fillStyle = '#111'; x.font = 'bold 17px -apple-system,sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText('H', a, b + 1);
+  }
+  x.translate(w / 2, h / 2);
+  x.fillStyle = '#1b1b1d'; x.strokeStyle = '#fff'; x.lineWidth = 3; x.beginPath(); x.arc(0, 0, 18, 0, 7); x.fill(); x.stroke();
+  x.rotate(t.heading * Math.PI / 180);
+  x.fillStyle = '#fff'; x.beginPath(); x.moveTo(0, -11); x.lineTo(7, 8); x.lineTo(0, 4); x.lineTo(-7, 8); x.closePath(); x.fill();
+  $('maplbl').textContent = `${span} M ACROSS · CLICK TO ZOOM`;
+}
+
+function update(t) {
+  if (t && t.lat) real.want = { lat: t.lat, lon: t.lon, height: t.height, heading: t.heading };
+  if (!t) { $('amber').textContent = 'WAITING FOR DRONE'; return; }
+  const tilt = Math.hypot(t.roll, t.pitch);
+  $('amber').textContent = `${t.mode} • ${t.height.toFixed(1)} M`;
+  $('lvl').style.setProperty('--w', pct(tilt, 30)); $('tilt').textContent = `${tilt.toFixed(0)}°`;
+  $('hor').style.transform = `translateY(${(t.pitch * 2).toFixed(1)}px) rotate(${(-t.roll).toFixed(1)}deg)`;
+  $('timer').textContent = $('ft').textContent = clock(t.flight);
+  $('bat').textContent = t.battery == null ? '–' : `${t.battery}%`;
+  $('motors').textContent = t.armed ? (t.steering ? 'motors running · you are steering' : 'motors running') : 'motors off';
+  $('hbig').textContent = `${t.height.toFixed(1)} M`; $('htrack').style.setProperty('--w', pct(t.height, 120));
+  $('sval').textContent = t.speed.toFixed(1); $('strack').style.setProperty('--w', pct(t.speed, 15));
+  $('gpsbar').style.setProperty('--w', pct(t.sats || 0, 12)); $('batbar').style.setProperty('--w', pct(t.battery || 0, 100));
+  $('spd').textContent = `${t.speed.toFixed(1)} m/s`; $('hgt').textContent = `${t.height.toFixed(1)} m`;
+  $('east').textContent = `${t.east.toFixed(0)} m`.replace('-', '−'); $('north').textContent = `${t.north.toFixed(0)} m`.replace('-', '−');
+  $('face').textContent = $('deg').textContent = `${t.heading.toFixed(0)}°`;
+  document.querySelectorAll('#modes p').forEach(p => p.classList.toggle('on', p.dataset.m === t.mode));
+  $('needle').style.transform = `translate(-50%,-78%) rotate(${t.heading}deg)`;
+  $('coords').textContent = `${Math.abs(t.lat).toFixed(4)}° ${t.lat >= 0 ? 'N' : 'S'}, ${Math.abs(t.lon).toFixed(4)}° ${t.lon >= 0 ? 'E' : 'W'}`;
+  $('hval').textContent = `H ${t.height.toFixed(1)}`;
+  if (Date.now() - lastSample > 2000) {                        // a point every 2 s: about 3 minutes of height, 10 of track
+    lastSample = Date.now();
+    heights.push(t.height); if (heights.length === 1) heights.push(t.height); if (heights.length > 90) heights.shift();
+    trail.push([t.east, t.north]); if (trail.length > 300) trail.shift();
+    const top = Math.max(10, ...heights) * 1.1;
+    $('hpath').setAttribute('d', 'M0 46' + heights.map((v, i) => `L${(100 * i / Math.max(1, heights.length - 1)).toFixed(1)} ${(46 - 44 * v / top).toFixed(1)}`).join('') + 'L100 46z');
+  }
+  drawMap(t);
+}
+// The badge says LIVE only while readings are really arriving: not when this page has lost the steering program,
+// nor when the steering program has lost the drone.
+let missed = 0;
+const live = ok => { $('badge').textContent = ok ? 'LIVE' : 'NO LINK'; $('badge').style.color = ok ? '' : '#ff6b5e'; };
+setInterval(() => fetch('/status').then(r => r.json()).then(j => { missed = 0; live(j.link); update(j.tel); if (!j.tel && j.text) $('amber').textContent = j.text.toUpperCase().slice(0, 40); })
+  .catch(() => { if (++missed > 4) { live(false); $('amber').textContent = 'STEERING PROGRAM NOT RUNNING'; } }), 250);
