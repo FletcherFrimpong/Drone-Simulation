@@ -25,9 +25,10 @@ from pathlib import Path
 
 from pymavlink import mavutil
 
-LAT0, LON0 = 57.1553, -2.0780          # centre of the aberdeen world
+import geo
+
+HERE_MAP = geo.centre_of("aberdeen")     # latitude and longitude to metres from the world's centre
 BIN = Path(__file__).parent / "PX4-Autopilot/build/px4_sitl_default/bin"
-EAST = 111320.0 * math.cos(math.radians(LAT0))
 
 
 def px4(tool, *args):
@@ -64,7 +65,7 @@ def describe(link):
         parts.append(f"mode {mavutil.mode_string_v10(s['HEARTBEAT'])}, motors {'running' if armed else 'off'}")
     if "GLOBAL_POSITION_INT" in s:
         p = s["GLOBAL_POSITION_INT"]
-        parts.append(f"east {(p.lon / 1e7 - LON0) * EAST:.1f}, north {(p.lat / 1e7 - LAT0) * 111320.0:.1f}, height {p.relative_alt / 1000:.1f} m")
+        parts.append(f"east {HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7)[0]:.1f}, north {HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7)[1]:.1f}, height {p.relative_alt / 1000:.1f} m")
     else:
         parts.append("NO POSITION")
     if "GPS_RAW_INT" in s:
@@ -80,7 +81,7 @@ def place(link):
     p = link.recv_match(type="GLOBAL_POSITION_INT", blocking=True, timeout=5)
     if p is None:
         sys.exit("The drone is not reporting a position, so it cannot be sent anywhere.")
-    return (p.lon / 1e7 - LON0) * EAST, (p.lat / 1e7 - LAT0) * 111320.0, p.relative_alt / 1000.0, p.alt / 1000.0
+    return *HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7), p.relative_alt / 1000.0, p.alt / 1000.0
 
 
 def facing(link):
@@ -95,7 +96,7 @@ def goto(link, east, north, height, limit=180, heading=float("nan"), near=2.0):
     e, n, rel, amsl = place(link)
     link.mav.command_int_send(link.target_system, link.target_component, mavutil.mavlink.MAV_FRAME_GLOBAL,
                               mavutil.mavlink.MAV_CMD_DO_REPOSITION, 0, 0, -1, 1, 0, heading,
-                              int((LAT0 + north / 111320.0) * 1e7), int((LON0 + east / EAST) * 1e7), amsl - rel + height)
+                              *(int(v * 1e7) for v in HERE_MAP.latlon(east, north)), amsl - rel + height)
     start = time.time()
     while time.time() - start < limit:
         e, n, rel, _ = place(link)
@@ -135,7 +136,7 @@ def main():
             target = yaw + math.radians(amount)
             link.mav.command_int_send(link.target_system, link.target_component, mavutil.mavlink.MAV_FRAME_GLOBAL,
                                       mavutil.mavlink.MAV_CMD_DO_REPOSITION, 0, 0, -1, 1, 0, target,
-                                      int((LAT0 + n / 111320.0) * 1e7), int((LON0 + e / EAST) * 1e7), float("nan"))
+                                      *(int(v * 1e7) for v in HERE_MAP.latlon(e, n)), float("nan"))
             end = time.time() + 30
             while time.time() < end:
                 yaw = facing(link)

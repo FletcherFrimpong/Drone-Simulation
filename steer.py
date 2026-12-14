@@ -29,8 +29,9 @@ from pathlib import Path
 
 from pymavlink import mavutil
 
-LAT0, LON0 = 57.1553, -2.0780
-EAST = 111320.0 * math.cos(math.radians(LAT0))
+import geo
+
+HERE_MAP = geo.centre_of("aberdeen")     # latitude and longitude to metres from the world's centre
 BIN = Path(__file__).parent / "PX4-Autopilot/build/px4_sitl_default/bin"
 PORT = 8091
 
@@ -124,18 +125,18 @@ def pilot():
             att, gps, sys_, home = (seen.get(k) for k in ("ATTITUDE", "GPS_RAW_INT", "SYS_STATUS", "HOME_POSITION"))
             state["tel"] = {
                 "mode": NAMES.get(state["mode"], state["mode"]), "armed": bool(armed), "steering": state["steering"],
-                "east": (p.lon / 1e7 - LON0) * EAST, "north": (p.lat / 1e7 - LAT0) * 111320.0,
+                "east": HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7)[0], "north": HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7)[1],
                 "lat": p.lat / 1e7, "lon": p.lon / 1e7, "height": p.relative_alt / 1000, "heading": p.hdg / 100,
                 "speed": math.hypot(p.vx, p.vy) / 100, "climb": -p.vz / 100,
                 "roll": math.degrees(att.roll) if att else 0.0, "pitch": math.degrees(att.pitch) if att else 0.0,
                 "sats": gps.satellites_visible if gps else None,
                 "battery": sys_.battery_remaining if sys_ and sys_.battery_remaining >= 0 else None,
                 "flight": now - state["armed_at"] if state.get("armed_at") else 0,
-                "home": [(home.longitude / 1e7 - LON0) * EAST, (home.latitude / 1e7 - LAT0) * 111320.0] if home else None,
+                "home": [*HERE_MAP.metres(home.latitude / 1e7, home.longitude / 1e7)] if home else None,
             }
             state["link"] = True
             state["text"] = (f"{state['mode']} · motors {'running' if armed else 'off'} · "
-                             f"east {(p.lon / 1e7 - LON0) * EAST:.0f} m · north {(p.lat / 1e7 - LAT0) * 111320.0:.0f} m · "
+                             f"east {HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7)[0]:.0f} m · north {HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7)[1]:.0f} m · "
                              f"height {p.relative_alt / 1000:.1f} m · facing {p.hdg / 100:.0f}°")
         time.sleep(0.05)
 

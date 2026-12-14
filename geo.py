@@ -7,9 +7,17 @@ from pathlib import Path
 PLACES = Path(__file__).parent / "places"
 
 
+EQUATOR_RADIUS = 6378137.0            # the WGS84 ellipsoid, which GPS and the simulator both use: metres
+SQUASH = 0.00669437999014            # its eccentricity squared: how far from a perfect sphere
+
+
 def metres_per_degree(lat0):
-    """(metres per degree of latitude, metres per degree of longitude) at latitude lat0."""
-    return 111320.0, 111320.0 * math.cos(math.radians(lat0))
+    """(metres per degree of latitude, metres per degree of longitude) at latitude lat0, on the WGS84 ellipsoid.
+    Treating the Earth as a sphere instead is 0.24% out east-west at Aberdeen: 1.7 m at 700 m, 17 m at 7 km."""
+    s = math.sin(math.radians(lat0))
+    across = EQUATOR_RADIUS / math.sqrt(1 - SQUASH * s * s)                      # radius of curvature going east-west
+    along = EQUATOR_RADIUS * (1 - SQUASH) / (1 - SQUASH * s * s) ** 1.5          # and going north-south
+    return math.radians(along), math.radians(across) * math.cos(math.radians(lat0))
 
 
 class Flat:

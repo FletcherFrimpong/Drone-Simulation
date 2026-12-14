@@ -1,0 +1,85 @@
+# Drone simulator: Aberdeen beach
+
+A PX4 autopilot flying a quadcopter in Gazebo, in a 1.4 km square 3D copy of Aberdeen beach built from open map
+data and coloured from a Street View survey. You fly it from a web page with the keyboard or a game controller.
+
+## Fly it
+
+```sh
+./run_gazebo_world.sh aberdeen          # the world and the autopilot (about 20 s to "Ready for takeoff")
+./open_gazebo_window.sh                 # optional: Gazebo's own 3D window
+.camvenv/bin/python camera_view.py      # the drone's camera and the chase view, on port 8090
+.venv/bin/python steer.py               # the steering page: http://localhost:8091
+./stop_sim.sh                           # stops everything; exits 1 and says so if something is still running
+```
+
+`camera_view.py` needs Homebrew's Gazebo libraries on its path first:
+`eval "$(brew shellenv)"; export GZ_IP=127.0.0.1 DYLD_FALLBACK_LIBRARY_PATH=$HOMEBREW_PREFIX/lib`
+
+From a terminal instead of the page: `.venv/bin/python drone.py takeoff`, `drone.py goto EAST NORTH HEIGHT`,
+`drone.py turn DEGREES`, `drone.py land`. Cross the area at 45 m or more and then come down: buildings are solid.
+
+## Rebuild the world
+
+```sh
+.venv/bin/python build_real_world.py aberdeen_preview     # a trial copy; the live world is not touched
+.camvenv/bin/python preview_world.py aberdeen_preview out_folder '[[x,y,z, look_x,look_y,look_z]]'
+.venv/bin/python build_real_world.py aberdeen             # the real one; restart the simulator to see it
+```
+
+The same inputs always give the same files, byte for byte. Downloads are kept in `cache/`.
+Another place: add `places/<name>.json` with at least a `centre`, or give a latitude and longitude on the command line.
+
+## What is where
+
+| File | What it does |
+| --- | --- |
+| `places/aberdeen.json` | Everything particular to Aberdeen: centre, street styles, shop fronts, sign colours, known heights |
+| `geo.py` | Latitude and longitude to metres from the centre and back (WGS84). Every program uses this one |
+| `build_real_world.py` | Downloads ground, aerial photo and outlines; writes the Gazebo model and world |
+| `buildings.py` | Turns outlines plus survey notes into walls, roofs and signs |
+| `survey/out/zone_*.json` | What was read off Street View for each building (colours, storeys, signs) |
+| `streetview.py` | Takes Street View screenshots for surveying (private study only) |
+| `steer.py`, `steer_page.html`, `steer_page.js` | The steering page and the small web server behind it |
+| `camera_view.py` | Serves the drone camera and a smooth chase camera as pictures |
+| `drone.py` | Flying from the command line |
+| `preview_world.py` | Renders pictures of a built world without starting the autopilot |
+| `tests/` | Quick checks: `.venv/bin/python -m unittest discover tests` |
+
+## Setting up on a new Mac
+
+1. PX4: clone `PX4-Autopilot` into this folder and build `make px4_sitl` once (it is not kept in this repository).
+2. Gazebo and OpenCV from Homebrew: `gz-sim8`, `gz-transport13`, `gz-msgs10`, `opencv`.
+3. `.venv` (world builder, steering): `uv venv .venv && uv pip install --python .venv/bin/python -r requirements.txt`,
+   then `.venv/bin/python -m playwright install chromium`.
+4. `.camvenv` (cameras): a virtual environment made with `--system-site-packages` from Homebrew's Python, so it can see
+   Homebrew's `gz` and `cv2` modules. Nothing is installed into it with pip.
+
+## Safety settings
+
+The steering page needs three autopilot settings changed while it runs (`COM_RC_IN_MODE`, `NAV_DLL_ACT`,
+`COM_RCL_EXCEPT`), which switch off "lost the pilot's controls" protection. `steer.py` remembers the old values and puts
+them back when it closes, unless the drone is in the air. Every simulator start resets them. Do not copy these
+settings to a real aircraft.
+
+The page only answers requests from this computer (`localhost:8091`); other websites cannot send it commands.
+
+## Data and what may be shared
+
+| Data | From | Terms |
+| --- | --- | --- |
+| Building outlines, street names | © OpenStreetMap contributors | ODbL: share with credit |
+| Extra outlines | Overture Maps / Microsoft ML Buildings | ODbL / CDLA: share with credit |
+| Ground heights | Mapzen terrain tiles on AWS | Open, with credit |
+| Aerial photo | Esri World Imagery | **Private use only. Do not publish the built world or pictures of it** |
+| Street View screenshots (`survey/shots`) | Google | **Private study only. Never commit or publish** |
+
+`.gitignore` keeps the aerial photo, the built world, the screenshots and any API key out of the repository. The survey
+notes (`survey/out`) are our own written observations and are kept.
+
+## Known limits
+
+- The flat map in `geo.py` is exact to about 6 cm at the edge of this world; it drifts beyond a few kilometres
+  (6 m at 7 km), so a whole-city world needs tiles, each with its own centre.
+- Wall colours and windows the survey could not see are sensible guesses from the map's tags.
+- The sea is flat painted ground. There is no wind or weather.

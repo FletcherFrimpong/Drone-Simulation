@@ -395,6 +395,23 @@ def sunlit(rgb, material):
     return colour((r, g, b))
 
 
+WORDS = ("standing", "confidence", "wall_material", "ground_floor", "windows", "roof")
+
+
+def tidy_record(real):
+    """A survey record made safe to use: a field that should be one word but is something else (a list, a number) is dropped,
+    so one odd entry cannot stop the build. Numbers are checked where they are used."""
+    if not isinstance(real, dict):
+        return None
+    real = dict(real)
+    for field in WORDS:
+        if not isinstance(real.get(field), str):
+            real[field] = None
+    if not isinstance(real.get("signs"), list):
+        real["signs"] = []
+    return real
+
+
 def usable(real):
     return bool(real) and real.get("seen") and real.get("confidence") != "low" and colour(real.get("wall")) is not None
 
@@ -599,7 +616,7 @@ class Builder:
     def add(self, b):
         """Draws one outline as whatever it is: nothing, a canopy, a small plain structure, or a full building."""
         tags = b["tags"]
-        real = self.surveyed.get(str(b["id"]))
+        real = tidy_record(self.surveyed.get(str(b["id"])))
         if self.left_out(b, tags, real):
             return
         try:

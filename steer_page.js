@@ -12,6 +12,7 @@ addEventListener('resize', fit); fit();
 const post = (path, body) => fetch(path, {method: 'POST', body: JSON.stringify(body)}).catch(() => {});
 
 // ---- the pictures: the drone seen from just behind, what its own camera sees, or the real city (Google's 3D model)
+const place = { lat0: 57.1553, lon0: -2.078 };      // the world's centre: replaced by what /map.json says as soon as it loads
 const views = ['drone', 'camera'].concat(window.GKEY ? ['real'] : []);
 let view = views.includes(localStorage.getItem('view')) ? localStorage.getItem('view') : 'drone', chase = view !== 'camera';
 const real = { map: null, mark: null, want: null, now: null };
@@ -36,10 +37,10 @@ function startReal() {                                            // loads Googl
   window.gReady = async () => {
     try {
       const lib = await google.maps.importLibrary('maps3d');
-      real.map = new lib.Map3DElement({ center: { lat: 57.1553, lng: -2.078, altitude: 30 }, range: 60, tilt: 68, heading: 0, mode: lib.MapMode ? lib.MapMode.SATELLITE : 'SATELLITE', defaultUIDisabled: true });
+      real.map = new lib.Map3DElement({ center: { lat: place.lat0, lng: place.lon0, altitude: 30 }, range: 60, tilt: 68, heading: 0, mode: lib.MapMode ? lib.MapMode.SATELLITE : 'SATELLITE', defaultUIDisabled: true });
       $('g3d').append(real.map);
       const Mark = lib.Marker3DElement;
-      if (Mark) { real.mark = new Mark({ position: { lat: 57.1553, lng: -2.078, altitude: 30 }, altitudeMode: lib.AltitudeMode ? lib.AltitudeMode.RELATIVE_TO_GROUND : 'RELATIVE_TO_GROUND', extruded: true, label: 'DRONE' }); real.map.append(real.mark); }
+      if (Mark) { real.mark = new Mark({ position: { lat: place.lat0, lng: place.lon0, altitude: 30 }, altitudeMode: lib.AltitudeMode ? lib.AltitudeMode.RELATIVE_TO_GROUND : 'RELATIVE_TO_GROUND', extruded: true, label: 'DRONE' }); real.map.append(real.mark); }
       requestAnimationFrame(glide);
     } catch (e) { $('g3dmsg').textContent = 'Google 3D view did not start: ' + e.message; }
   };
@@ -108,7 +109,7 @@ const pct = (v, max) => `${Math.max(0, Math.min(100, 100 * v / max))}%`;
 const mapPhoto = new Image();                                   // the real place from above, with its street names
 let mapInfo = null, mapZoom = +(localStorage.mapZoom || 260);    // metres across the map; click the map to change
 mapPhoto.src = '/map.jpg';
-fetch('/map.json').then(r => r.json()).then(d => mapInfo = d).catch(() => 0);
+fetch('/map.json').then(r => r.json()).then(d => { mapInfo = d; if (d.lat0) Object.assign(place, d); }).catch(() => 0);
 $('map').addEventListener('click', () => { mapZoom = { 260: 520, 520: 1400, 1400: 120, 120: 260 }[mapZoom] || 260; localStorage.mapZoom = mapZoom; });
 
 function drawMap(t) {
