@@ -2,7 +2,6 @@
 
     .venv/bin/python -m unittest discover tests
 """
-import math
 import sys
 import unittest
 from pathlib import Path
