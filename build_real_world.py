@@ -290,13 +290,14 @@ def street_names(bounds, flat):
     return [v[1] for v in names.values() if v[0] > 60]
 
 
-def write_page_map(name, photo, places, flat):
-    """The same photo from above, smaller, with street and place names: the steering page's mini-map."""
+def write_page_map(name, photo, places, flat, sea_east=None):
+    """The same photo from above, smaller, with street and place names: the steering page's mini-map.
+    sea_east: how far east of the centre the sea begins, if the place has a shore there (the page plays surf near it)."""
     maps = HERE / "maps"
     maps.mkdir(exist_ok=True)
     photo.resize((2048, 2048), Image.LANCZOS).save(maps / f"{name}.jpg", quality=88)
     (maps / f"{name}.json").write_text(json.dumps({"half": HALF, "lat0": flat.lat0, "lon0": flat.lon0, "north_m": flat.north_m, "east_m": flat.east_m,
-                                                    "places": places, "credits": CREDITS}))
+                                                    "places": places, "credits": CREDITS, "sea_east": sea_east}))
 
 
 # ------------------------------------------------------------------ the Gazebo model and world
@@ -441,7 +442,7 @@ def main():
     low, high = write_ground(model, ground, zero, photo)
     named = [{"t": o["tags"]["name"], "e": round(float(o["e"].mean())), "n": round(float(o["n"].mean()))}
              for o in outlines if o["tags"].get("name") and "Substation" not in o["tags"]["name"]]
-    write_page_map(a.name, photo, street_names(bounds, flat) + named, flat)
+    write_page_map(a.name, photo, street_names(bounds, flat) + named, flat, place.get("sea_east"))
     soups, pictures, solids, counts = buildings.make(outlines, ground, zero, uv, survey, place)
     visuals = write_buildings(model, soups, pictures, solids)
     write_model(model, a.name, visuals, bool(solids), flat)

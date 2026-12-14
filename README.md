@@ -16,6 +16,9 @@ data and coloured from a Street View survey. You fly it from a web page with the
 `camera_view.py` needs Homebrew's Gazebo libraries on its path first:
 `eval "$(brew shellenv)"; export GZ_IP=127.0.0.1 DYLD_FALLBACK_LIBRARY_PATH=$HOMEBREW_PREFIX/lib`
 
+The page has sound (rotors, wind, surf near the shore), made in the browser from the drone's readings. It starts at
+your first click or key press; the SOUND button or the M key switches it off and on.
+
 From a terminal instead of the page: `.venv/bin/python drone.py takeoff`, `drone.py goto EAST NORTH HEIGHT`,
 `drone.py turn DEGREES`, `drone.py land`. Cross the area at 45 m or more and then come down: buildings are solid.
 

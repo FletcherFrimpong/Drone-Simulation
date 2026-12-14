@@ -122,7 +122,7 @@ def pilot():
             if "HOME_POSITION" not in seen and now - state.get("asked_home", 0) > 5:
                 state["asked_home"] = now          # ask where home is (message 242) until the autopilot says
                 link.mav.command_long_send(1, 1, mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE, 0, 242, 0, 0, 0, 0, 0, 0)
-            att, gps, sys_, home = (seen.get(k) for k in ("ATTITUDE", "GPS_RAW_INT", "SYS_STATUS", "HOME_POSITION"))
+            att, gps, sys_, home, hud = (seen.get(k) for k in ("ATTITUDE", "GPS_RAW_INT", "SYS_STATUS", "HOME_POSITION", "VFR_HUD"))
             state["tel"] = {
                 "mode": NAMES.get(state["mode"], state["mode"]), "armed": bool(armed), "steering": state["steering"],
                 "east": HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7)[0], "north": HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7)[1],
@@ -130,6 +130,7 @@ def pilot():
                 "speed": math.hypot(p.vx, p.vy) / 100, "climb": -p.vz / 100,
                 "roll": math.degrees(att.roll) if att else 0.0, "pitch": math.degrees(att.pitch) if att else 0.0,
                 "sats": gps.satellites_visible if gps else None,
+                "throttle": hud.throttle if hud else None,            # 0 to 100: how hard the motors are working (the page's sound follows it)
                 "battery": sys_.battery_remaining if sys_ and sys_.battery_remaining >= 0 else None,
                 "flight": now - state["armed_at"] if state.get("armed_at") else 0,
                 "home": [*HERE_MAP.metres(home.latitude / 1e7, home.longitude / 1e7)] if home else None,

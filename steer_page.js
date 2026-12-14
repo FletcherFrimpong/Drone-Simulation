@@ -76,6 +76,7 @@ addEventListener('keydown', e => {
   if (cmds[e.code]) { e.preventDefault(); if (!e.repeat) post('/cmd', {name: cmds[e.code]}); }
   if (flying.includes(e.code)) { e.preventDefault(); down.add(e.code); }
   if (e.code === 'KeyV' && !e.repeat) swap();
+  if (e.code === 'KeyM' && !e.repeat) sound.toggle();
 });
 addEventListener('keyup', e => { if (e.key === 'Meta' || e.key === 'Control') down.clear(); else down.delete(e.code); });   // macOS sends no key-up for a key let go while Cmd is held
 addEventListener('blur', () => down.clear());
@@ -156,7 +157,71 @@ function drawMap(t) {
   $('maplbl').textContent = `${span} M ACROSS · CLICK TO ZOOM`;
 }
 
+// ---- sound: made here from the drone's readings, no recordings. Four rotors that follow the throttle and beat against
+// each other as the drone tilts, wind that rises with speed, and surf near the shore. Browsers only allow sound after
+// a click or a key press, so it starts with the first one.
+const sound = {
+  on: localStorage.sound !== 'off', ctx: null, n: {},
+  start() {
+    if (this.ctx || !this.on) return;
+    const c = this.ctx = new (window.AudioContext || window.webkitAudioContext)(), n = this.n;
+    const gain = (v, to) => { const g = c.createGain(); g.gain.value = v; g.connect(to); return g; };
+    const filter = (type, f, q, to) => { const b = c.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; b.connect(to); return b; };
+    const hiss = c.createBuffer(1, c.sampleRate * 4, c.sampleRate), d = hiss.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const noise = to => { const s = c.createBufferSource(); s.buffer = hiss; s.loop = true; s.loopStart = Math.random() * 2; s.connect(to); s.start(0, Math.random() * 3); };
+    const limit = c.createDynamicsCompressor(); limit.connect(c.destination);
+    n.all = gain(0, limit);
+    n.rotors = gain(0, n.all); n.tone = filter('lowpass', 900, 0.7, n.rotors);
+    n.motor = [0, 1, 2, 3].map(() => {            // each rotor: its blades' buzz, and a softer hum an octave below
+      const buzz = c.createOscillator(), hum = c.createOscillator();
+      buzz.type = 'sawtooth'; hum.type = 'triangle';
+      buzz.connect(gain(0.22, n.tone)); hum.connect(gain(0.3, n.tone)); buzz.start(); hum.start();
+      return { buzz, hum };
+    });
+    n.wash = gain(0, n.all); n.washTone = filter('bandpass', 1400, 0.6, n.wash); noise(n.washTone);       // air thrown down by the blades
+    n.wind = gain(0, n.all); n.windTone = filter('lowpass', 400, 0.5, n.wind); noise(n.windTone);
+    n.surf = gain(0, n.all); n.swell = gain(0.55, n.surf); noise(filter('lowpass', 520, 0.4, n.swell));
+    const wave = c.createOscillator(); wave.frequency.value = 0.11; wave.connect(gain(0.4, n.swell.gain)); wave.start();   // a wave about every 9 seconds
+    n.all.gain.setTargetAtTime(0.8, c.currentTime, 0.3);
+  },
+  toggle() {
+    this.on = !this.on; localStorage.sound = this.on ? 'on' : 'off';
+    if (this.on) { this.start(); this.ctx.resume(); } else if (this.ctx) this.ctx.suspend();
+    this.label();
+  },
+  label() { $('snd').textContent = this.on ? 'SOUND ON' : 'SOUND OFF'; $('snd').style.opacity = this.on ? '' : 0.55; },
+  // t: the drone's readings, or null when there are none (everything fades out)
+  follow(t) {
+    if (!this.ctx) return;
+    const n = this.n, now = this.ctx.currentTime, to = (param, v, slow = 0.18) => param.setTargetAtTime(v, now, slow);
+    const flying = t && t.armed;
+    // how hard the motors work, 0 to 1: the autopilot's own figure, or a fair guess from the motion if it sends none
+    const tilt = t ? Math.hypot(t.roll, t.pitch) : 0;
+    const work = !flying ? 0 : t.throttle != null ? t.throttle / 100
+      : t.height < 0.3 && t.speed < 0.3 ? 0.12 : Math.max(0.2, Math.min(1, 0.6 + 0.05 * t.climb + 0.0004 * tilt * tilt));
+    const pitch = 75 + 230 * work;                // blade-pass frequency, Hz: about 100 idling on the ground, 220 hovering
+    n.motor.forEach((m, i) => {
+      const lean = flying ? 0.004 * ((i < 2 ? 1 : -1) * t.pitch + (i % 2 ? 1 : -1) * t.roll) : 0;    // front and back, left and right work unequally in a tilt
+      const f = pitch * (1 + [-0.013, 0.006, -0.004, 0.011][i] + lean);
+      to(m.buzz.frequency, f, 0.12); to(m.hum.frequency, f / 2, 0.12);
+    });
+    to(n.tone.frequency, 500 + 2600 * work);
+    to(n.rotors.gain, flying ? 0.16 + 0.5 * work : 0, flying ? 0.18 : 0.5);
+    to(n.wash.gain, flying ? 0.05 + 0.22 * work * work : 0, 0.3);
+    const speed = t ? Math.hypot(t.speed, t.climb) : 0;
+    to(n.windTone.frequency, 300 + 110 * speed, 0.4);
+    to(n.wind.gain, t ? Math.min(0.45, 0.02 + 0.0006 * t.height + 0.0022 * speed * speed) : 0, 0.5);
+    const shore = t && mapInfo && mapInfo.sea_east != null ? Math.hypot(Math.max(0, mapInfo.sea_east - t.east), t.height) : null;   // metres to the water's edge
+    to(n.surf.gain, shore == null ? 0 : 0.3 / (1 + (shore / 110) ** 2), 1.0);
+  },
+};
+sound.label();
+$('snd').onclick = () => sound.toggle();
+['pointerdown', 'keydown'].forEach(kind => addEventListener(kind, () => sound.start(), { capture: true }));
+
 function update(t) {
+  sound.follow(t);
   if (t && t.lat) real.want = { lat: t.lat, lon: t.lon, height: t.height, heading: t.heading };
   if (!t) { $('amber').textContent = 'WAITING FOR DRONE'; return; }
   const tilt = Math.hypot(t.roll, t.pitch);
