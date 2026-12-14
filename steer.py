@@ -15,9 +15,13 @@ Controller (standard layout): left stick climb + turn, right stick forward + sid
 
 If the page is closed or stops sending for 2 seconds, the drone is told to hold its spot.
 """
+import atexit
 import json
 import math
+import re
+import signal
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -48,6 +52,33 @@ def px4(tool, *args):
         return "no answer from the autopilot"
     except OSError as e:                              # the autopilot's tools are missing: it has not been built
         return f"could not run px4-{tool}: {e}"
+
+
+borrowed = {}                     # autopilot settings this program changed, with the values they had before
+
+
+def borrow(name, value):
+    """Changes an autopilot setting, remembering what it was so it can be put back when this program closes."""
+    if name not in borrowed:
+        shown = re.search(rf"{name} \[[^\]]*\] : (\S+)", px4("param", "show", name))
+        borrowed[name] = shown.group(1) if shown else None
+        if shown and shown.group(1) != str(value):
+            print(f"  autopilot setting {name}: {shown.group(1)} -> {value} while steering (put back when this program closes)", flush=True)
+    px4("param", "set", name, value)
+
+
+def give_back(*_):
+    """On closing: puts the autopilot's settings back, unless the drone is in the air and would then fly home on its own."""
+    flying = bool((state.get("tel") or {}).get("armed"))
+    for name, old in list(borrowed.items()):
+        if old is None:
+            continue
+        if flying:
+            print(f"  left {name} as it is: the drone is flying. It goes back to normal when the simulator next starts.", flush=True)
+        else:
+            px4("param", "set", name, old)
+            print(f"  autopilot setting {name} put back to {old}", flush=True)
+    borrowed.clear()
 
 
 def pilot():
@@ -115,9 +146,9 @@ def take_control(started):
         with order:
             if turn["n"] != started:                  # Land, Fly home or Hold was pressed meanwhile: that wins
                 return
-            px4("param", "set", "COM_RC_IN_MODE", 1)  # accept sticks sent over the data link (no radio handset)
-            px4("param", "set", "NAV_DLL_ACT", 0)
-            px4("param", "set", "COM_RCL_EXCEPT", 7)  # if this program is closed while the drone is holding, do not fly home
+            borrow("COM_RC_IN_MODE", 1)               # accept sticks sent over the data link (no radio handset)
+            borrow("NAV_DLL_ACT", 0)
+            borrow("COM_RCL_EXCEPT", 7)               # if this program is closed while the drone is holding, do not fly home
             sticks["at"] = time.time()
             state["steering"] = True
             state["ever"] = True
@@ -132,7 +163,7 @@ def command(name):
         turn["n"] += 1
         state["steering"] = False
         if name == "takeoff":
-            px4("param", "set", "NAV_DLL_ACT", 0)
+            borrow("NAV_DLL_ACT", 0)
             out = px4("commander", "takeoff")
         elif name == "land":
             out = px4("commander", "land")
@@ -208,6 +239,11 @@ class Handler(BaseHTTPRequestHandler):
         self.reply("{}")
 
 
+atexit.register(give_back)
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))     # so a plain "kill" also puts the settings back
 threading.Thread(target=pilot, daemon=True).start()
 print(f"Fly the drone at http://localhost:{PORT}", flush=True)
-ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+try:
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+except KeyboardInterrupt:
+    pass
