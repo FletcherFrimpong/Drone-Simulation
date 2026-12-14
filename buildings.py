@@ -7,8 +7,10 @@ pitched slate where the map says so or the building is a house, otherwise flat w
 What is real: outline, position, storey count and roof shape where the map records them, and flat-roof photos.
 What is a sensible guess: storey count and roof shape where the map is silent, and all wall colours and windows.
 """
+import json
 import math
 import zlib
+from pathlib import Path
 
 import numpy as np
 import shapely
@@ -239,7 +241,7 @@ def roofing(rgb):
 
 
 STYLES = {  # bay: width of one window bay; hg: ground-floor height; hs: height of each floor above; metres
-    # colours and layouts follow Google Street View of the streets named in STREETS below
+    # colours and layouts follow Google Street View; which street gets which style is in the place file
     "granite": dict(bay=3.4, hg=3.2, hs=3.0, rgb=(182, 177, 168), speckle=13, blotch=7, roof="slate"),       # Urquhart Road tenements
     "white": dict(bay=3.6, hg=2.9, hs=2.8, rgb=(236, 234, 226), ground_rgb=(160, 157, 152), speckle=4, blotch=3, roof="slate"),   # white render over a granite-block ground floor
     "buff": dict(bay=3.6, hg=2.9, hs=2.8, rgb=(200, 174, 126), ground_rgb=(156, 108, 78), speckle=10, blotch=6, roof="tile"),     # modern buff-brick flats by the Links
@@ -254,50 +256,40 @@ STYLES = {  # bay: width of one window bay; hg: ground-floor height; hs: height 
     "shed_grey": dict(bay=6.0, hg=7.5, hs=0, rgb=(178, 180, 178)),
     "stand": dict(bay=22.0, hg=7.5, hs=0, rgb=(150, 80, 60)),                                                 # Pittodrie: red-brown brick towers, grey panels between
 }
-STREETS = {  # what the homes on each street look like
-    "Urquhart Road": "granite", "Urquhart Terrace": "granite", "Park Road": "granite", "Seaforth Road": "granite", "Park Road Court": "granite",
-    "Urquhart Court": "white",
-    "Frater Place": "townhouse", "Bothwell Road": "townhouse",
-    "Constitution Street": "buff", "Bannermill Place": "buff", "Links Road": "buff", "Beach Boulevard": "buff", "Ocean Apartments": "buff",
-    "South Constitution Street": "buff", "Constitution Lane": "buff", "Hanover Street": "buff", "Castlehill": "buff", "Merkland Lane": "buff",
-    "Wales Street": "block", "Pittodrie Place": "harl", "Roslin Place": "harl",
-}
-KNOWN_HEIGHTS = {"Richard Donald Stand": 24, "Main Stand": 14, "South Stand": 14, "Linx Ice Arena": 12, "Beach Ballroom": 10.5,
-                 "Cineworld": 16, "Asda": 9.5, "Transition Extreme Sports": 10}                # rough real heights, metres
-SIGNS = {  # sign board colour, lettering colour: each shop's own colours, approximately; plain lettering, not their logos
-    "Asda": ((104, 165, 28), (255, 255, 255)), "Cineworld": ((20, 20, 22), (226, 30, 38)), "The Range": ((238, 118, 35), (255, 255, 255)),
-    "Home Bargains": ((250, 250, 250), (200, 20, 40)), "Iceland": ((218, 37, 29), (255, 255, 255)), "Pets at Home": ((0, 122, 62), (255, 255, 255)),
-    "Smyths": ((0, 84, 166), (255, 221, 0)), "Costa": ((109, 31, 55), (255, 255, 255)), "Card Factory": ((0, 61, 165), (255, 205, 0)),
-    "Pizza Hut": ((200, 16, 46), (255, 255, 255)), "Linx Ice Arena": ((92, 45, 130), (255, 255, 255)),
-}
-SIGNS.update({"Codona's Sunset Boulevard": ((232, 226, 210), (40, 50, 150)), "Transition Extreme": ((250, 250, 250), (200, 30, 40))})
-BLOCK = (196, 172, 150)                                                  # the pinkish-buff blockwork used all over the two retail parks
-FRONTS = {  # how each kind of frontage is painted, from Street View of the retail and leisure parks (2019 to 2026 pictures)
-    "asda": dict(wall=(236, 238, 238), base=(BLOCK, 3.2), glass=(40, 70, 150), canopy=(246, 246, 246)),
-    "retail": dict(wall=(214, 217, 220), base=(BLOCK, 3.2), glass=(60, 70, 90), canopy=(72, 76, 82)),
-    "cinema": dict(wall=(188, 170, 140), top=((52, 54, 60), 0.36), courses=True),
-    "sunset": dict(wall=(232, 226, 210), stripe=((30, 70, 170), 0.45)),
-    "leisure_big": dict(wall=(176, 160, 134), top=((38, 58, 120), 0.3), line=(214, 110, 70), courses=True),
-    "leisure_unit": dict(wall=(186, 172, 146), glass=(40, 42, 48), courses=True),
-    "silver": dict(wall=(198, 202, 204), ribs=True),
-}
-LABELS = {463336958: "Codona's Sunset Boulevard"}
+# What is particular to one place (its streets, shops, landmarks) is not in this file: it comes from places/<name>.json,
+# read by load_place() and handed to make(). With no such file a place is built from the map's own tags alone.
+NO_PLACE = {"streets": {}, "style_by_name": {}, "homes_by_name": {}, "known_heights": {}, "signs": {}, "no_sign": [], "not_standing": [],
+            "labels": {}, "label_by_kind": {}, "fronts": {}, "front_rules": [], "domes": {}}
 
 
-def front_spec(tags, ident, style, area):
+def load_place(path):
+    """Reads a place file. Colours written as [r, g, b] lists become the tuples the drawing code uses."""
+    def tidy(v):
+        if isinstance(v, list):
+            return tuple(tidy(x) for x in v) if v and not isinstance(v[0], dict) else [tidy(x) for x in v]
+        return {k: tidy(x) for k, x in v.items()} if isinstance(v, dict) else v
+    place = dict(NO_PLACE)
+    if path and Path(path).exists():
+        place.update(tidy(json.loads(Path(path).read_text())))
+    place["not_standing"] = set(place["not_standing"])
+    return place
+
+
+def front_spec(tags, ident, style, area, place):
+    """Which painted shop frontage a building gets, if any: the first of the place's rules that fits it."""
     name, street = tags.get("name", ""), tags.get("addr:street", "")
-    key = ("asda" if name == "Asda" else "cinema" if name == "Cineworld" else "sunset" if ident == 463336958
-           else "silver" if tags.get("building") == "sports_centre"
-           else ("leisure_big" if area > 1500 else "leisure_unit") if "Leisure Park" in street or name == "The Range"
-           else "retail" if style == "retail" else None)
-    return key
+    for rule in place["front_rules"]:
+        if (rule.get("name") == name if "name" in rule else True) and (str(rule.get("id")) == str(ident) if "id" in rule else True) \
+                and (rule.get("kind") == tags.get("building") if "kind" in rule else True) and (rule["street_has"] in street if "street_has" in rule else True):
+            return rule["front_if_over"] if area > rule.get("over_m2", float("inf")) else rule["front"]
+    return "retail" if style == "retail" and "retail" in place["fronts"] else None
 
 
 SPECKLE = {"granite": 12, "harl": 9, "render": 4, "brick": 10, "block": 6, "cladding": 3, "concrete": 6, "timber": 6, "glass": 2}
 
 
 def front_picture(f, Ht, front, seed=1):
-    """One 24 m stretch of a building's wall, full height, painted as the real one is. f says how: see FRONTS and surveyed_look()."""
+    """One 24 m stretch of a building's wall, full height, painted as the real one is. f says how: see the place file's fronts, and surveyed_look()."""
     mat = f.get("material")
     t = Tex(24.0, Ht, 1024, 512, f["wall"], seed, SPECKLE.get(mat, 5), 4)
     shade = lambda rgb, k: tuple(min(255, int(v * k)) for v in rgb)
@@ -425,20 +417,21 @@ def surveyed_look(real, storeys, flat):
     return f
 
 
-NO_SIGN = ("Substation", "Stand", "Renaissance", "Constitution Court", "Supporter Engagement")
+SIGN_FONT = "/System/Library/Fonts/Helvetica.ttc"
 
 
-def sign_picture(name, board=None, ink=None):
-    """A sign board with the place's name on it. Returns the picture and its width divided by its height."""
+def sign_picture(name, board=None, ink=None, known=None):
+    """A sign board with the place's name on it. Returns the picture and its width divided by its height.
+    known: the place's own table of sign colours by name, used when no colours are given."""
     if board is None or ink is None:
-        board, ink = SIGNS.get(name, ((38, 42, 50), (255, 255, 255)))
+        board, ink = (known or {}).get(name, ((38, 42, 50), (255, 255, 255)))
     board, ink = tuple(int(v) for v in board), tuple(int(v) for v in ink)
     if sum(abs(a - b) for a, b in zip(board, ink)) < 90:                 # lettering must stand out from its board
         ink = (255, 255, 255) if sum(board) < 380 else (20, 20, 24)
     try:
-        font = ImageFont.truetype("/System/Library/Fonts/Helvetica.ttc", 92, index=1)
-    except Exception:
-        font = ImageFont.load_default()
+        font = ImageFont.truetype(SIGN_FONT, 92, index=1)
+    except OSError:
+        font = ImageFont.load_default(92)             # not a Mac: the built-in font, at the same size so signs stay readable
     l, top, r, bottom = font.getbbox(name)
     im = Image.new("RGB", (r - l + 110, 150), board)
     d = ImageDraw.Draw(im)
@@ -447,31 +440,32 @@ def sign_picture(name, board=None, ink=None):
     return im, im.width / 150
 
 
-NOT_STANDING = {1106575933, 1106645451,     #  the Esplanade public toilets: below the promenade in the sea wall, nothing above ground (Street View, April 2026)
-                1137687213}                # Codona's open-air rides: a fenced yard in the aerial photograph, not a building
 PITCHED = {"gabled", "gambrel", "hipped", "double_saltbox", "half-hipped", "saltbox", "mansard"}
 
 
-def pick_style(tags, area, key):
+def pick_style(tags, area, key, place):
+    """Which of STYLES a building is drawn in, from the map's tags and what the place file says of its streets."""
     kind, name = tags.get("building", "yes"), tags.get("name", "")
     if kind == "grandstand" or "Stand" in name:
         return "stand"
     if kind in ("retail", "supermarket") or tags.get("shop") or tags.get("brand"):
         return "retail"
-    if name in ("Beach Ballroom",) or tags.get("amenity") in ("cafe", "restaurant", "fast_food", "ice_cream"):
+    if name in place["style_by_name"]:
+        return place["style_by_name"][name]
+    if tags.get("amenity") in ("cafe", "restaurant", "fast_food", "ice_cream"):
         return "render"
     if kind == "sports_centre":
         return "shed_grey"                                           # Transition Extreme: a tall plain hall
     if kind in ("warehouse", "industrial", "shed", "service") or (kind == "yes" and area > 900):
         return ("shed_blue", "shed_green", "shed_grey")[key % 3]
     if kind in ("apartments", "residential", "house", "terrace", "detached", "semidetached_house"):
-        street = STREETS.get(tags.get("addr:street"))
+        street = place["streets"].get(tags.get("addr:street"))
         if street == "townhouse" and kind == "apartments":
             return "buff"                                            # the flats in the townhouse streets are buff brick too
         if street:
             return street
-        if tags.get("name") == "Renaissance":
-            return "buff"
+        if name in place["homes_by_name"]:
+            return place["homes_by_name"][name]
         return "block" if levels_of(tags, 3) >= 5 else "harl"
     if kind == "yes" and area < 160:
         return "granite"
@@ -512,38 +506,72 @@ class Soup:
             f.write("".join(f"f {3*i+1}/{3*i+1}/{i+1} {3*i+2}/{3*i+2}/{i+1} {3*i+3}/{3*i+3}/{i+1}\n" for i in range(len(p))))
 
 
-def make(found, ground, zero, photo_uv, half, survey=None):
-    """found: OpenStreetMap ways (with 'tags' and 'e', 'n' outline arrays in metres). Returns (soups, pictures, solids, counts)."""
-    soups, solids, counts = {}, [], {}
-    soup = lambda name: soups.setdefault(name, Soup())
+def make(found, ground, zero, photo_uv, survey=None, place=None):
+    """found: building outlines (each with 'id', 'tags', 'e' and 'n' arrays in metres, and 'poly').
+    Returns (soups, pictures, solids, counts): the triangles and the picture for each material, the solid shapes for
+    collisions, and how many buildings of each kind were made."""
+    builder = Builder(ground, zero, photo_uv, survey or {}, place or load_place(None))
+    for b in found:
+        builder.add(b)
+    return builder.finish()
 
-    class FromAbove:
-        """A roof that takes its picture from the aerial photograph straight above it, so every roof is the real one."""
-        def tri(self, a, b, c, *_):
-            pts = np.array([a[:2], b[:2], c[:2]], float)
-            soup("roof_photo").tri(a, b, c, *np.clip(photo_uv(pts[:, 0], pts[:, 1]), 0.001, 0.999))
 
-        def quad(self, a, b, c, d, *_):
-            self.tri(a, b, c)
-            self.tri(a, c, d)
-    real_roof = FromAbove()
-    signs, fronts, plains, placed = {}, {}, {}, []
-    surveyed = (survey or {}).get("buildings", {})
+class FromAbove:
+    """A roof that takes its picture from the aerial photograph straight above it, so every roof is the real one."""
 
-    def paint(rgb):
+    def __init__(self, soup, photo_uv):
+        self.soup, self.photo_uv = soup, photo_uv
+
+    def tri(self, a, b, c, *_):
+        pts = np.array([a[:2], b[:2], c[:2]], float)
+        self.soup.tri(a, b, c, *np.clip(self.photo_uv(pts[:, 0], pts[:, 1]), 0.001, 0.999))
+
+    def quad(self, a, b, c, d, *_):
+        self.tri(a, b, c)
+        self.tri(a, c, d)
+
+
+class Plan:
+    """What has been decided about one building before any of it is drawn."""
+
+    def __init__(self, **facts):
+        self.__dict__.update(facts)
+
+
+class Builder:
+    """Turns building outlines into walls, roofs and signs, one building at a time: add() each, then finish()."""
+    SMALL_KINDS = ("yes", "service", "shed", "hut", "kiosk", "garage", "garages", "toilets", "container")
+    DEFAULT_LEVELS = {"granite": 3, "harl": 2, "block": 6, "brick": 2, "render": 1, "white": 4, "buff": 4, "townhouse": 3}
+    PARAPET = 0.45                # height of the low wall round a flat roof, metres
+
+    def __init__(self, ground, zero, photo_uv, survey, place):
+        self.ground, self.zero, self.photo_uv, self.survey, self.place = ground, zero, photo_uv, survey, place
+        self.surveyed = survey.get("buildings", {})
+        self.soups, self.solids, self.counts = {}, [], {}
+        self.signs, self.fronts, self.plains, self.placed = {}, {}, {}, []
+        self.real_roof = FromAbove(self.soup("roof_photo"), photo_uv)
+
+    # ---- small helpers
+    def soup(self, name):
+        return self.soups.setdefault(name, Soup())
+
+    def count(self, what):
+        self.counts[what] = self.counts.get(what, 0) + 1
+
+    def paint(self, rgb):
         """A flat-coloured surface."""
         rgb = colour(rgb) or (150, 150, 150)
-        plains["plain_%02x%02x%02x" % rgb] = rgb
-        return soup("plain_%02x%02x%02x" % rgb)
+        self.plains["plain_%02x%02x%02x" % rgb] = rgb
+        return self.soup("plain_%02x%02x%02x" % rgb)
 
-    def put_sign(text, board, ink, ring, eave, z_floor, height, faces=None, where="top", size=None):
+    def put_sign(self, text, board, ink, ring, eave, z_floor, height, faces=None, where="top", size=None):
         """Fixes a sign board to a wall: the wall facing the way the survey says, or else the longer walls."""
         if not text or not str(text).strip():
             return
         text = str(text).strip()[:40]
-        pic = sign_picture(text, board, ink)
+        pic = sign_picture(text, board, ink, self.place["signs"])
         mat = "sign_%08x" % zlib.crc32((text + str(board) + str(ink)).encode())
-        signs[mat] = pic
+        self.signs[mat] = pic
         aspect = pic[1]
         edges = []
         for a, c in zip(ring[:-1], ring[1:]):
@@ -565,102 +593,129 @@ def make(found, ground, zero, photo_uv, half, survey=None):
             p0, p1 = (a + c) / 2 - along * w / 2 + out, (a + c) / 2 + along * w / 2 + out
             z1 = eave - 0.25 if where in ("top", "gable") else z_floor + min(4.3, height - 0.15)
             z1 = max(z1, z_floor + h + 0.1)
-            soup(mat).quad((*p0, z1 - h), (*p1, z1 - h), (*p1, z1), (*p0, z1), (0, 0), (1, 0), (1, 1), (0, 1))
-    for b in found:
+            self.soup(mat).quad((*p0, z1 - h), (*p1, z1 - h), (*p1, z1), (*p0, z1), (0, 0), (1, 0), (1, 1), (0, 1))
+
+    # ---- one building
+    def add(self, b):
+        """Draws one outline as whatever it is: nothing, a canopy, a small plain structure, or a full building."""
         tags = b["tags"]
-        cmat = None                                                      # set afresh for each building that has a painted front
-        if tags.get("building") == "no" or b["id"] in NOT_STANDING or "building:min_level" in tags:   # min_level: a part up on another building
-            continue
-        real = surveyed.get(str(b["id"]))
-        if str(b["id"]).startswith("ml") and not ((real or {}).get("standing") == "yes" or (not (real or {}).get("seen") and b["poly"].area >= 60)):
-            counts["traced, not confirmed"] = counts.get("traced, not confirmed", 0) + 1   # a machine-traced outline Street View could not back up
-            continue
-        if real and real.get("seen") and real.get("standing") == "no" and real.get("confidence") != "low":
-            counts["not standing"] = counts.get("not standing", 0) + 1     # the survey found nothing above ground here
-            continue
+        real = self.surveyed.get(str(b["id"]))
+        if self.left_out(b, tags, real):
+            return
         try:
             poly = orient(b["poly"] if "poly" in b else Polygon(np.column_stack([b["e"], b["n"]])).buffer(0), 1.0)
-        except Exception:
-            continue
+        except Exception:                             # a broken outline in the map: leave it out
+            return
         if poly.geom_type != "Polygon" or poly.area < 6:
-            continue
+            return
         key = zlib.crc32(str(b["id"]).encode())
-        gz_ = ground(b["e"], b["n"]) - zero
-        z_base, z_floor = float(gz_.min()) - 1.0, float(np.median(gz_))   # floor at the typical ground level round the outline
+        heights = self.ground(b["e"], b["n"]) - self.zero
+        z_base, z_floor = float(heights.min()) - 1.0, float(np.median(heights))   # floor at the typical ground level round the outline
         kind = tags.get("building")
         shelter = tags.get("amenity") == "bicycle_parking" or kind == "carport"
-        if kind == "roof" or shelter:                                                    # a canopy: a slab on its own
-            top = z_floor + (2.4 if shelter else 4.0)
-            walls(soup("render_blank"), poly, top - 0.35, top, 1, 4.0, 6.4, key)
-            flat_roof(soup("roof_photo"), poly, top, photo_uv)
-            solids.append(solid(poly, top - 0.35, top))
-            counts["canopy"] = counts.get("canopy", 0) + 1
-            continue
-        lowly = kind in ("yes", "service", "shed", "hut", "kiosk", "garage", "garages", "toilets", "container")
-        if tags.get("man_made") == "storage_tank" or "attraction" in tags or (lowly and "addr:housenumber" not in tags and "building:levels" not in tags
-                                                       and poly.area < (300 if kind == "service" else 160)):
-            # kiosks, substations, stores, tanks: one plain storey with the real roof, never a house
-            top = z_floor + (4.0 if tags.get("man_made") == "storage_tank" else 2.6 if poly.area < 30 else 3.2)
-            try:
-                if usable(real) and 1.5 <= float(real.get("height_m") or 0) <= 9:
-                    top = z_floor + float(real["height_m"])
-            except (TypeError, ValueError):
-                pass
-            walls(paint(sunlit(real["wall"], real.get("wall_material"))) if usable(real) else soup("block_blank"), poly, z_base, top, 1, 4.2, 5.6, key)
-            placed.append(poly)
-            flat_roof(soup("roof_photo"), poly, top, photo_uv)
-            solids.append(solid(poly, z_base, top))
-            counts["small"] = counts.get("small", 0) + 1
-            continue
-        style = pick_style(tags, poly.area, key)
-        s = STYLES[style]
-        counts[style] = counts.get(style, 0) + 1
-        shed, retail = s["hs"] == 0, style == "retail"
-        if shed:
-            height = KNOWN_HEIGHTS.get(tags.get("name"), 11.0 if kind == "sports_centre" else s["hg"] + (2.0 if poly.area > 3000 else 0.0) + (key % 3) * 0.5)
-            levels = 1
-        elif retail:
-            height = KNOWN_HEIGHTS.get(tags.get("name"), max(8.0, s["hg"] + s["hs"] * (levels_of(tags, 2) - 1)))
-            levels = 1 + max(1, round((height - s["hg"]) / s["hs"]))
+        if kind == "roof" or shelter:
+            self.canopy(poly, z_floor, 2.4 if shelter else 4.0, key)
+        elif tags.get("man_made") == "storage_tank" or "attraction" in tags or (
+                kind in self.SMALL_KINDS and "addr:housenumber" not in tags and "building:levels" not in tags
+                and poly.area < (300 if kind == "service" else 160)):
+            self.small(poly, tags, real, z_base, z_floor, key)
         else:
-            levels = levels_of(tags, {"granite": 2 if poly.area < 160 else 3, "harl": 2, "block": 6, "brick": 2, "render": 1, "white": 4, "buff": 4, "townhouse": 3}[style])
-            if tags.get("name") in KNOWN_HEIGHTS:
-                levels = max(1, round((KNOWN_HEIGHTS[tags["name"]] - s["hg"]) / s["hs"]) + 1)
+            plan = self.plan(b, tags, real, poly, key, z_base, z_floor)
+            self.walls(plan)
+            self.name_signs(plan)
+            self.roof(plan)
+
+    def left_out(self, b, tags, real):
+        """True for an outline that is not a standing building: says so in the counts where that is worth knowing."""
+        if tags.get("building") == "no" or b["id"] in self.place["not_standing"] or "building:min_level" in tags:   # min_level: a part up on another building
+            return True
+        real = real or {}
+        if str(b["id"]).startswith("ml") and not (real.get("standing") == "yes" or (not real.get("seen") and b["poly"].area >= 60)):
+            self.count("traced, not confirmed")       # a machine-traced outline Street View could not back up
+            return True
+        if real.get("seen") and real.get("standing") == "no" and real.get("confidence") != "low":
+            self.count("not standing")                # the survey found nothing above ground here
+            return True
+        return False
+
+    def canopy(self, poly, z_floor, height, key):
+        """A canopy or shelter: a slab on its own."""
+        top = z_floor + height
+        walls(self.soup("render_blank"), poly, top - 0.35, top, 1, 4.0, 6.4, key)
+        flat_roof(self.soup("roof_photo"), poly, top, self.photo_uv)
+        self.solids.append(solid(poly, top - 0.35, top))
+        self.count("canopy")
+
+    def small(self, poly, tags, real, z_base, z_floor, key):
+        """Kiosks, substations, stores, tanks: one plain storey with the real roof, never a house."""
+        top = z_floor + (4.0 if tags.get("man_made") == "storage_tank" else 2.6 if poly.area < 30 else 3.2)
+        try:
+            if usable(real) and 1.5 <= float(real.get("height_m") or 0) <= 9:
+                top = z_floor + float(real["height_m"])
+        except (TypeError, ValueError):               # the survey's height is not a number: keep the usual one
+            pass
+        walls(self.paint(sunlit(real["wall"], real.get("wall_material"))) if usable(real) else self.soup("block_blank"), poly, z_base, top, 1, 4.2, 5.6, key)
+        self.placed.append(poly)
+        flat_roof(self.soup("roof_photo"), poly, top, self.photo_uv)
+        self.solids.append(solid(poly, z_base, top))
+        self.count("small")
+
+    def plan(self, b, tags, real, poly, key, z_base, z_floor):
+        """Decides a full building's style, height, roof and wall pictures: from the map, then from the survey if it was seen."""
+        kind, name = tags.get("building"), tags.get("name")
+        known = self.place["known_heights"]
+        style = pick_style(tags, poly.area, key, self.place)
+        s = STYLES[style]
+        self.count(style)
+        shed = s["hs"] == 0
+        levels = 1
+        if shed:
+            height = known.get(name, 11.0 if kind == "sports_centre" else s["hg"] + (2.0 if poly.area > 3000 else 0.0) + (key % 3) * 0.5)
+        elif style == "retail":
+            height = known.get(name, max(8.0, s["hg"] + s["hs"] * (levels_of(tags, 2) - 1)))
+        else:
+            levels = levels_of(tags, 2 if style == "granite" and poly.area < 160 else self.DEFAULT_LEVELS[style])
+            if name in known:
+                levels = max(1, round((known[name] - s["hg"]) / s["hs"]) + 1)
             height = s["hg"] + s["hs"] * (levels - 1)
-        eave = z_floor + height
         shape = tags.get("roof:shape")
-        pitched = shape in PITCHED or (shape is None and style in ("granite", "harl", "townhouse", "buff", "white") and levels <= 4)
-        roof = "roof_" + s.get("roof", "slate")
-        custom = front_spec(tags, b["id"], style, poly.area)
-        hip, stacks = shape == "hipped" or style in ("harl", "buff"), style == "granite"
-        placed.append(poly)
-        if custom:                                                       # a shop painted as its real frontage, flat-roofed
-            pitched = False
-            cmat = f"front_{custom}_{round(height)}"
-            fronts[cmat] = (FRONTS[custom], height + 0.45)
-        if usable(real) and not custom and style != "retail":            # seen in Street View: its real height, walls, windows and roof
+        p = Plan(b=b, tags=tags, real=real, poly=poly, key=key, z_base=z_base, z_floor=z_floor, kind=kind, style=style, s=s, shed=shed,
+                 levels=levels, height=height, material=None, look=None,
+                 pitched=shape in PITCHED or (shape is None and style in ("granite", "harl", "townhouse", "buff", "white") and levels <= 4),
+                 hip=shape == "hipped" or style in ("harl", "buff"), chimneys=style == "granite",
+                 front=front_spec(tags, b["id"], style, poly.area, self.place))
+        self.placed.append(poly)
+        if p.front:                                   # a shop painted as its real frontage, flat-roofed
+            p.pitched = False
+            p.material = f"front_{p.front}_{round(height)}"
+            self.fronts[p.material] = (self.place["fronts"][p.front], height + self.PARAPET)
+        elif usable(real) and style != "retail":      # seen in Street View: its real height, walls, windows and roof
             try:
                 storeys = int(real.get("storeys") or 0) or levels
                 h = float(real.get("height_m") or 0)
             except (TypeError, ValueError):
                 storeys, h = levels, 0.0
-            height = h if 2.0 <= h <= 45 else storeys * 3.0
-            eave = z_floor + height
+            p.height = h if 2.0 <= h <= 45 else max(1, storeys) * 3.0
             if real.get("roof") in ("gabled", "hipped") and not shed and poly.area < 1200:
-                pitched, hip = True, real["roof"] == "hipped"
+                p.pitched, p.hip = True, real["roof"] == "hipped"
             elif real.get("roof") in ("flat", "curved", "mono"):
-                pitched = False
-            stacks = bool(real.get("chimneys"))
-            look = surveyed_look(real, max(1, min(storeys, 14)), not pitched)
-            custom = "surveyed"
-            cmat = "look_%08x_%d" % (zlib.crc32(repr(sorted(look.items())).encode()), round(height * 2))
-            fronts[cmat] = (look, height + (0.0 if pitched else 0.45))
-        # longest wall: where a shop or shed has its front
-        ring = np.asarray(poly.exterior.coords)
-        seg = ring[1:] - ring[:-1]
+                p.pitched = False
+            p.chimneys = bool(real.get("chimneys"))
+            p.look = surveyed_look(real, max(1, min(storeys, 14)), not p.pitched)
+            p.material = "look_%08x_%d" % (zlib.crc32(repr(sorted(p.look.items())).encode()), round(p.height * 2))
+            self.fronts[p.material] = (p.look, p.height + (0.0 if p.pitched else self.PARAPET))
+        p.eave = z_floor + p.height
+        p.ring = np.asarray(poly.exterior.coords)
+        return p
+
+    def walls(self, p):
+        """Every wall of the building, outer and courtyard, each with the right picture for its floor."""
+        s, style, key = p.s, p.style, p.key
+        seg = p.ring[1:] - p.ring[:-1]                # longest wall: where a shop or shed has its front
         front = seg[np.argmax(np.hypot(seg[:, 0], seg[:, 1]))]
         front = np.array([front[1], -front[0]]) / np.hypot(*front)
-        for r in [poly.exterior] + list(poly.interiors):
+        metric = lambda z0, z1: (0.0, (z1 - z0) / (2 * (s["hs"] or s["hg"] / 2)))    # plain wall: picture at true scale
+        for r in [p.poly.exterior] + list(p.poly.interiors):
             pts = np.asarray(r.coords)
             for i, (a, c) in enumerate(zip(pts[:-1], pts[1:])):
                 d = c - a
@@ -669,93 +724,97 @@ def make(found, ground, zero, photo_uv, half, survey=None):
                     continue
                 normal = np.array([d[1], -d[0]]) / L
                 is_front = L > 4 and float(normal @ front) > 0.85
-                nb = max(1, round(L / s["bay"]))
                 off = (key + i) % 4
-                u0, u1 = off / 4, (off + nb) / 4
-                plain = L < 0.55 * s["bay"]
+                u0, u1 = off / 4, (off + max(1, round(L / s["bay"]))) / 4
+                narrow = L < 0.55 * s["bay"]
 
-                def band(name, z0, z1, v0, v1, ua=u0, ub=u1):
-                    soup(name).quad((a[0], a[1], z0), (c[0], c[1], z0), (c[0], c[1], z1), (a[0], a[1], z1), (ua, v0), (ub, v0), (ub, v1), (ua, v1))
+                def band(name, z0, z1, v0, v1, ua=u0, ub=u1, a=a, c=c):
+                    self.soup(name).quad((a[0], a[1], z0), (c[0], c[1], z0), (c[0], c[1], z1), (a[0], a[1], z1), (ua, v0), (ub, v0), (ub, v1), (ua, v1))
 
-                metric = lambda z0, z1: (0.0, (z1 - z0) / (2 * (s["hs"] or s["hg"] / 2)))    # plain wall: picture at true scale
-                if custom == "surveyed":                                 # below floor level, on sloping ground
-                    spec = fronts[cmat][0]
-                    paint(spec["base"][0] if "base" in spec else spec["wall"]).quad((a[0], a[1], z_base), (c[0], c[1], z_base), (c[0], c[1], z_floor), (a[0], a[1], z_floor), (0, 0), (1, 0), (1, 1), (0, 1))
+                if p.look:                            # below floor level, on sloping ground
+                    self.paint(p.look["base"][0] if "base" in p.look else p.look["wall"]).quad(
+                        (a[0], a[1], p.z_base), (c[0], c[1], p.z_base), (c[0], c[1], p.z_floor), (a[0], a[1], p.z_floor), (0, 0), (1, 0), (1, 1), (0, 1))
                 else:
-                    band(f"{style}_blank", z_base, z_floor, *((0.02, 0.1) if shed else metric(z_base, z_floor)))
-                if custom:
-                    band(cmat + ("_front" if is_front else "_side"), z_floor, eave + (0.0 if pitched else 0.45), 0.0, 1.0, ua=off / 4, ub=off / 4 + L / 24)
+                    band(f"{style}_blank", p.z_base, p.z_floor, *((0.02, 0.1) if p.shed else metric(p.z_base, p.z_floor)))
+                if p.material:                        # one painted picture for the whole wall height
+                    band(p.material + ("_front" if is_front else "_side"), p.z_floor, p.eave + (0.0 if p.pitched else self.PARAPET), 0.0, 1.0, ua=off / 4, ub=off / 4 + L / 24)
                     continue
-                if shed:
-                    band(f"{style}_{'ground' if is_front and not plain else 'blank'}", z_floor, eave, 0.0, 1.0)
+                if p.shed:
+                    band(f"{style}_{'ground' if is_front and not narrow else 'blank'}", p.z_floor, p.eave, 0.0, 1.0)
+                elif narrow:
+                    band(f"{style}_blank", p.z_floor, p.eave, *metric(p.z_floor, p.eave))
                 else:
-                    mid = z_floor + s["hg"]
-                    if plain:
-                        band(f"{style}_blank", z_floor, eave, *metric(z_floor, eave))
-                    else:
-                        if retail and not is_front:
-                            band("retail_blank", z_floor, mid, *metric(z_floor, mid))
-                        else:
-                            band(f"{style}_ground", z_floor, mid, 0.0, 1.0)
-                        if levels > 1:
-                            band(f"{style}_upper", mid, eave, 0.0, (levels - 1) / 2)
-                if not pitched:                                                          # a low wall round a flat roof, seen from both sides
-                    top = eave + 0.45
-                    name = "retail_upper" if retail else f"{style}_blank"
-                    band(name, eave, top, *metric(eave, top))
-                    soup(name).quad((c[0], c[1], eave), (a[0], a[1], eave), (a[0], a[1], top), (c[0], c[1], top), (u1, 0), (u0, 0), (u0, 0.08), (u1, 0.08))
-        label = tags.get("name") or LABELS.get(b["id"]) or ("Transition Extreme" if kind == "sports_centre" else None)
-        if usable(real):                                                 # the signs the survey read off the building, where it saw them
+                    mid = p.z_floor + s["hg"]
+                    band(f"{style}_ground", p.z_floor, mid, 0.0, 1.0)
+                    if p.levels > 1:
+                        band(f"{style}_upper", mid, p.eave, 0.0, (p.levels - 1) / 2)
+                if not p.pitched:                     # a low wall round a flat roof, seen from both sides
+                    top = p.eave + self.PARAPET
+                    band(f"{style}_blank", p.eave, top, *metric(p.eave, top))
+                    self.soup(f"{style}_blank").quad((c[0], c[1], p.eave), (a[0], a[1], p.eave), (a[0], a[1], top), (c[0], c[1], top), (u1, 0), (u0, 0), (u0, 0.08), (u1, 0.08))
+
+    def name_signs(self, p):
+        """The signs the survey read off the building, where it saw them; failing that, its map name on the longer walls."""
+        tags, real = p.tags, p.real
+        label = tags.get("name") or self.place["labels"].get(str(p.b["id"])) or self.place["label_by_kind"].get(p.kind)
+        if usable(real):
             for sg in real.get("signs") or []:
                 if isinstance(sg, dict) and sg.get("where") != "free_standing":
-                    try:                                         # only the survey's own numbers are allowed to be bad
+                    try:                              # only the survey's own numbers are allowed to be bad
                         faces = float(sg["faces"]) if sg.get("faces") is not None else None
-                        size = max(float(sg.get("height_m") or 0), 0.75, height * 0.2 if poly.area > 400 else 0)
+                        size = max(float(sg.get("height_m") or 0), 0.75, p.height * 0.2 if p.poly.area > 400 else 0)
                     except (TypeError, ValueError):
-                        counts["signs skipped"] = counts.get("signs skipped", 0) + 1
+                        self.count("signs skipped")
                         continue
-                    put_sign(sg.get("text"), colour(sg.get("board")) or (38, 42, 50), colour(sg.get("ink")) or (255, 255, 255), ring, eave, z_floor, height,
-                             faces=faces, where=sg.get("where") or "top", size=size)
-        elif label and not any(w in label for w in NO_SIGN):             # not surveyed: its map name on the longer walls
-            put_sign(label, None, None, ring, eave, z_floor, height, where="top" if (shed or retail or custom) else "band")
-        blank = "retail_upper" if retail else f"{style}_blank"
-        gable_wall = paint(fronts[cmat][0]["wall"]) if custom == "surveyed" else soup(blank)
+                    self.put_sign(sg.get("text"), colour(sg.get("board")) or (38, 42, 50), colour(sg.get("ink")) or (255, 255, 255), p.ring, p.eave, p.z_floor, p.height,
+                                  faces=faces, where=sg.get("where") or "top", size=size)
+        elif label and not any(w in label for w in self.place["no_sign"]):
+            self.put_sign(label, None, None, p.ring, p.eave, p.z_floor, p.height, where="top" if (p.shed or p.style == "retail" or p.material) else "band")
+
+    def roof(self, p):
+        """The roof, flat or pitched, always showing the aerial photograph; the solid shape for collisions; any dome the place lists."""
         rise = 0.0
-        if not pitched:
-            flat_roof(soup("roof_photo"), poly, eave, photo_uv)
+        if not p.pitched:
+            flat_roof(self.soup("roof_photo"), p.poly, p.eave, self.photo_uv)
         else:
-            box = poly.minimum_rotated_rectangle
-            if box.geom_type == "Polygon" and poly.area / box.area > 0.9:
-                rise = ridge_roof(real_roof, gable_wall, box, eave, hipped=hip, scale=2 * (s["hs"] or 3.0), bay=s["bay"], chimneys=stacks)
+            gable_wall = self.paint(p.look["wall"]) if p.look else self.soup(f"{p.style}_blank")
+            box = p.poly.minimum_rotated_rectangle
+            if box.geom_type == "Polygon" and p.poly.area / box.area > 0.9:
+                rise = ridge_roof(self.real_roof, gable_wall, box, p.eave, hipped=p.hip, scale=2 * (p.s["hs"] or 3.0), bay=p.s["bay"], chimneys=p.chimneys)
             else:
-                rise = hip_field_roof(real_roof, poly, eave)
-        solids.append(solid(poly, z_base, eave + (0.45 if not pitched else rise * 0.5)))
-        if tags.get("name") == "Beach Ballroom":                     # its eight-sided terracotta roof with the white lantern on top
-            cx, cy = poly.centroid.x, poly.centroid.y
-            z0, z1, R = eave + 0.45, eave + 6.5, 15.0
+                rise = hip_field_roof(self.real_roof, p.poly, p.eave)
+        self.solids.append(solid(p.poly, p.z_base, p.eave + (self.PARAPET if not p.pitched else rise * 0.5)))
+        dome = self.place["domes"].get(p.tags.get("name"))
+        if dome:                                      # an eight-sided roof with a small square lantern on top
+            cx, cy = p.poly.centroid.x, p.poly.centroid.y
+            z0, z1, R, half = p.eave + self.PARAPET, p.eave + dome["top"], dome["radius"], dome["lantern"]
             ring8 = [(cx + R * np.cos(np.pi / 8 + k * np.pi / 4), cy + R * np.sin(np.pi / 8 + k * np.pi / 4)) for k in range(8)]
             for k in range(8):
                 p0, p1 = ring8[k], ring8[(k + 1) % 8]
-                real_roof.tri((*p0, z0), (*p1, z0), (cx, cy, z1))
-            lantern = [(cx + 1.6 * np.cos(np.pi / 4 + k * np.pi / 2), cy + 1.6 * np.sin(np.pi / 4 + k * np.pi / 2)) for k in range(4)]
+                self.real_roof.tri((*p0, z0), (*p1, z0), (cx, cy, z1))
+            lantern = [(cx + half * np.cos(np.pi / 4 + k * np.pi / 2), cy + half * np.sin(np.pi / 4 + k * np.pi / 2)) for k in range(4)]
             for k in range(4):
                 p0, p1 = lantern[k], lantern[(k + 1) % 4]
-                soup("render_blank").quad((*p0, z1 - 1.2), (*p1, z1 - 1.2), (*p1, z1 + 2.4), (*p0, z1 + 2.4), (0, 0), (0.1, 0), (0.1, 0.3), (0, 0.3))
-                soup("roof_terracotta").tri((*p0, z1 + 2.4), (*p1, z1 + 2.4), (cx, cy, z1 + 3.6), (0, 0), (0.5, 0), (0.25, 0.4))
-    pictures = {"roof_slate": roofing((74, 80, 92)), "roof_tile": roofing((98, 84, 74)), "roof_terracotta": roofing((178, 88, 54))}
-    pictures.update({k: v[0] for k, v in signs.items()})
-    extras(survey or {}, soup, paint, placed, ground, zero, photo_uv, solids, counts)
-    for cmat, (spec, Ht) in fronts.items():
-        seed = zlib.crc32(cmat.encode())
-        pictures[cmat + "_front"], pictures[cmat + "_side"] = front_picture(spec, Ht, True, seed), front_picture(spec, Ht, False, seed)
-    for mat, rgb in plains.items():
-        pictures[mat] = Tex(4.0, 4.0, 64, 64, rgb, zlib.crc32(mat.encode()), 5, 3).im
-    if "leaf" in soups:
-        pictures["leaf"] = Tex(4.0, 4.0, 256, 256, (52, 78, 42), 7, 24, 16).im
-    for style in STYLES:
-        for part, im in facade_set(style, zlib.crc32(style.encode())).items():
-            pictures[f"{style}_{part}"] = im
-    return {k: v for k, v in soups.items() if v.p}, pictures, solids, counts
+                self.soup("render_blank").quad((*p0, z1 - 1.2), (*p1, z1 - 1.2), (*p1, z1 + 2.4), (*p0, z1 + 2.4), (0, 0), (0.1, 0), (0.1, 0.3), (0, 0.3))
+                self.soup("roof_terracotta").tri((*p0, z1 + 2.4), (*p1, z1 + 2.4), (cx, cy, z1 + 3.6), (0, 0), (0.5, 0), (0.25, 0.4))
+
+    # ---- when every building is in
+    def finish(self):
+        """Adds what the survey saw between the buildings, paints every picture that was used, and hands it all back."""
+        extras(self.survey, self.soup, self.paint, self.placed, self.ground, self.zero, self.photo_uv, self.solids, self.counts)
+        pictures = {"roof_terracotta": roofing((178, 88, 54))}
+        pictures.update({k: v[0] for k, v in self.signs.items()})
+        for material, (spec, height) in self.fronts.items():
+            seed = zlib.crc32(material.encode())
+            pictures[material + "_front"], pictures[material + "_side"] = front_picture(spec, height, True, seed), front_picture(spec, height, False, seed)
+        for material, rgb in self.plains.items():
+            pictures[material] = Tex(4.0, 4.0, 64, 64, rgb, zlib.crc32(material.encode()), 5, 3).im
+        if "leaf" in self.soups:
+            pictures["leaf"] = Tex(4.0, 4.0, 256, 256, (52, 78, 42), 7, 24, 16).im
+        for style in STYLES:
+            for part, im in facade_set(style, zlib.crc32(style.encode())).items():
+                pictures[f"{style}_{part}"] = im
+        return {k: v for k, v in self.soups.items() if v.p}, pictures, self.solids, self.counts
 
 
 def extras(survey, soup, plain, placed, ground, zero, photo_uv, solids, counts):

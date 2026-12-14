@@ -1,17 +1,22 @@
 """Builds a Gazebo 3D world of a real place from free data, for PX4 to fly in.
 
-    .venv/bin/python build_real_world.py aberdeen 57.1553 -2.0780
+    .venv/bin/python build_real_world.py aberdeen
     ./run_gazebo_world.sh aberdeen          then          ./open_gazebo_window.sh
+
+The place's centre and what is known about its streets and shops come from places/<name>.json. A place with no such
+file can still be built from the map alone:   build_real_world.py somewhere 51.5007 -0.1246
+A trial copy that leaves the real one untouched:  build_real_world.py aberdeen_preview   (uses places/aberdeen.json)
 
 What goes in:
 - ground shape:  Mapzen/AWS "terrarium" elevation tiles
-- ground colour: Esri World Imagery satellite photo, laid over the ground shape
-- buildings:     OpenStreetMap outlines (Overpass API) made into buildings by buildings.py: storeys, windows,
-                 doors and wall materials by building type, pitched slate roofs, satellite photo on flat roofs
+- ground colour: Esri World Imagery aerial photo, laid over the ground shape and over every roof
+- buildings:     OpenStreetMap outlines (Overpass API), plus machine-traced outlines from Overture Maps where the map has
+                 none, made into buildings by buildings.py and coloured from the Street View survey notes in survey/out
 The ground and buildings are solid: the drone can land on them and crash into them.
-The sea is flat ground painted with the satellite photo; there is no moving water.
+The sea is flat ground painted with the aerial photo; there is no moving water.
 The files are written into PX4's own simulation folders (models/<name>_place and worlds/<name>.sdf).
 """
+import argparse
 import hashlib
 import io
 import json
@@ -28,26 +33,25 @@ from pathlib import Path
 import numpy as np
 import trimesh
 from PIL import Image
-
-import buildings
 from shapely.geometry import LineString, Polygon, box
 from shapely.ops import polygonize, unary_union
 
-if len(sys.argv) != 4:
-    sys.exit("usage: build_real_world.py NAME LATITUDE LONGITUDE     e.g.  build_real_world.py aberdeen 57.1553 -2.0780")
-NAME, LAT0, LON0 = sys.argv[1], float(sys.argv[2]), float(sys.argv[3])
-if not re.fullmatch(r"[a-z0-9_]+", NAME):             # the name becomes a folder that is deleted and rewritten
-    sys.exit("NAME may only have small letters, digits and _")
+import buildings
+import geo
+
+HERE = Path(__file__).parent
 HALF = 700.0        # the world reaches this far from the centre in each direction, metres
 CELLS = 140         # ground grid: one point every 10 m
-GZ = Path(__file__).parent / "PX4-Autopilot/Tools/simulation/gz"
-MODEL = GZ / "models" / f"{NAME}_place"
+PHOTO_SIDE = 8192   # the aerial photo laid on the ground, dots along each side
+GZ = HERE / "PX4-Autopilot/Tools/simulation/gz"
+CACHE = HERE / "cache"
 AGENT = {"User-Agent": "drone-sim-viewer"}
-M_PER_DEG = 111320.0
+MAP_SERVERS = ["https://overpass-api.de/api/interpreter", "https://overpass.openstreetmap.fr/api/interpreter"]
+CREDITS = ("Ground heights: Mapzen/AWS terrain tiles. Aerial photo: Esri World Imagery (private use only, not for redistribution). "
+           "Buildings and street names: (c) OpenStreetMap contributors, ODbL. Extra outlines: Overture Maps / Microsoft ML Buildings, ODbL.")
 
 
-CACHE = Path(__file__).parent / "cache"
-
+# ------------------------------------------------------------------ downloading
 
 def get(url, data=None, timeout=60, good=None):
     """Downloads once and keeps a copy in cache/, so building again is quick and does not load the free servers.
@@ -66,14 +70,22 @@ def get(url, data=None, timeout=60, good=None):
     return body
 
 
-def buildings_answer(body):
+def map_answer(body):
     """True if the map server really answered, rather than sending its 'too busy' notice with an empty list."""
     answer = json.loads(body)
     return "elements" in answer and "remark" not in answer
 
 
-def latlon(east, north):
-    return LAT0 + np.asarray(north) / M_PER_DEG, LON0 + np.asarray(east) / (M_PER_DEG * math.cos(math.radians(LAT0)))
+def ask_map(query, timeout=120):
+    """Asks OpenStreetMap's Overpass servers, each in turn as they are often busy. Returns the list found, or None."""
+    for attempt in range(6):
+        try:
+            server = MAP_SERVERS[attempt % len(MAP_SERVERS)]
+            return json.loads(get(server, urllib.parse.urlencode({"data": query}).encode(), timeout=timeout, good=map_answer))["elements"]
+        except Exception as e:                        # any failure here means the same thing: try the next server
+            print("  map server busy, trying again:", repr(e)[:80], flush=True)
+            time.sleep(4)
+    return None
 
 
 def tile_xy(lat, lon, zoom):
@@ -98,77 +110,63 @@ def mosaic(url, zoom, lat_range, lon_range):
     return picture, pixel
 
 
-def save(mesh, folder):
-    folder.mkdir(parents=True, exist_ok=True)
-    mesh.export(folder / "mesh.obj", include_normals=True)   # the renderer needs normals, or it draws plain white
-
-
-(lat_s, lat_n), (lon_w, lon_e) = latlon(0, np.array([-HALF, HALF]))[0], latlon(np.array([-HALF, HALF]), 0)[1]
-
-# ---- ground shape
-print("ground heights ...", flush=True)
-heights_img, height_px = mosaic("https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png", 14, (lat_s, lat_n), (lon_w, lon_e))
-rgb = np.asarray(heights_img, dtype=float)
-metres = rgb[..., 0] * 256.0 + rgb[..., 1] + rgb[..., 2] / 256.0 - 32768.0
-
-
-def ground(east, north):
-    """Ground height above sea level; the sea counts as 0."""
-    px, py = height_px(*latlon(east, north))
-    px, py = np.clip(px - 0.5, 0, metres.shape[1] - 1.001), np.clip(py - 0.5, 0, metres.shape[0] - 1.001)
-    ix, iy = px.astype(int), py.astype(int)
-    tx, ty = px - ix, py - iy
-    h = (metres[iy, ix] * (1 - tx) * (1 - ty) + metres[iy, ix + 1] * tx * (1 - ty)
-         + metres[iy + 1, ix] * (1 - tx) * ty + metres[iy + 1, ix + 1] * tx * ty)
-    return np.maximum(h, 0.0)
-
-
-zero = float(ground(np.array(0.0), np.array(0.0)))   # the simulator's height zero: the ground at the centre
-
-# ---- ground colour
-print("satellite photo ...", flush=True)
-photo, photo_px = mosaic("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", 19, (lat_s, lat_n), (lon_w, lon_e))   # 16 cm to the dot: road markings and parking bays show
-left, top = photo_px(lat_n, lon_w)
-right, bottom = photo_px(lat_s, lon_e)
-photo = photo.crop((int(left), int(top), int(right), int(bottom))).resize((8192, 8192), Image.LANCZOS)
-photo.format = "JPEG"
-
+# ------------------------------------------------------------------ the ground
 
 def uv(east, north):
+    """Where a point lies on the aerial photo: 0 to 1 across and up."""
     return np.column_stack([(np.asarray(east) + HALF) / (2 * HALF), (np.asarray(north) + HALF) / (2 * HALF)])
 
 
-line = np.linspace(-HALF, HALF, CELLS + 1)
-east, north = np.meshgrid(line, line)
-vertices = np.column_stack([east.ravel(), north.ravel(), ground(east, north).ravel() - zero])
-i = (np.arange(CELLS)[:, None] * (CELLS + 1) + np.arange(CELLS)[None, :]).ravel()
-faces = np.concatenate([np.column_stack([i, i + 1, i + CELLS + 2]), np.column_stack([i, i + CELLS + 2, i + CELLS + 1])])
-land = trimesh.Trimesh(vertices, faces, process=False)
-land.visual = trimesh.visual.TextureVisuals(uv=uv(vertices[:, 0], vertices[:, 1]), image=photo)
-save(land, MODEL / "ground")
-trimesh.Trimesh(vertices, faces, process=False).export(MODEL / "ground" / "solid.stl")   # plain shape for collisions
+def ground_heights(flat, bounds):
+    """Returns ground(east, north): the height above sea level there, with the sea counting as 0."""
+    picture, pixel = mosaic("https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png", 14, *bounds)
+    rgb = np.asarray(picture, dtype=float)
+    metres = rgb[..., 0] * 256.0 + rgb[..., 1] + rgb[..., 2] / 256.0 - 32768.0
 
-# ---- buildings
-print("buildings ...", flush=True)
-query = (f'[out:json][timeout:90];(way["building"]({lat_s},{lon_w},{lat_n},{lon_e});'
-         f'relation["building"]({lat_s},{lon_w},{lat_n},{lon_e}););out tags geom;')      # relations: big buildings drawn in several parts
-found = None
-for attempt in range(6):   # the free servers are often busy: try each in turn
-    try:
-        server = ["https://overpass-api.de/api/interpreter", "https://overpass.openstreetmap.fr/api/interpreter"][attempt % 2]
-        found = json.loads(get(server, urllib.parse.urlencode({"data": query}).encode(), timeout=120, good=buildings_answer))["elements"]
-        break
-    except Exception as e:
-        print("  building server busy, trying again:", repr(e)[:80], flush=True)
-        time.sleep(4)
+    def ground(east, north):
+        px, py = pixel(*flat.latlon(np.asarray(east), np.asarray(north)))
+        px, py = np.clip(px - 0.5, 0, metres.shape[1] - 1.001), np.clip(py - 0.5, 0, metres.shape[0] - 1.001)
+        ix, iy = px.astype(int), py.astype(int)
+        tx, ty = px - ix, py - iy
+        h = (metres[iy, ix] * (1 - tx) * (1 - ty) + metres[iy, ix + 1] * tx * (1 - ty)
+             + metres[iy + 1, ix] * (1 - tx) * ty + metres[iy + 1, ix + 1] * tx * ty)
+        return np.maximum(h, 0.0)
+    return ground
 
 
-def in_metres(points):
-    return [((p["lon"] - LON0) * M_PER_DEG * math.cos(math.radians(LAT0)), (p["lat"] - LAT0) * M_PER_DEG) for p in points]
+def aerial_photo(bounds):
+    """The aerial photo of exactly the world's square. At zoom 19 a dot is 16 cm: road markings and parking bays show."""
+    (lat_s, lat_n), (lon_w, lon_e) = bounds
+    photo, pixel = mosaic("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", 19, *bounds)
+    left, top = pixel(lat_n, lon_w)
+    right, bottom = pixel(lat_s, lon_e)
+    photo = photo.crop((int(left), int(top), int(right), int(bottom))).resize((PHOTO_SIDE, PHOTO_SIDE), Image.LANCZOS)
+    photo.format = "JPEG"                             # so the mesh exporter writes it as ground/material_0.jpeg
+    return photo
 
 
-def shape_of(b):
+def write_ground(model, ground, zero, photo):
+    """Writes the ground as a grid of triangles with the photo on it, and a plain copy for collisions. Returns its lowest and highest points."""
+    line = np.linspace(-HALF, HALF, CELLS + 1)
+    east, north = np.meshgrid(line, line)
+    vertices = np.column_stack([east.ravel(), north.ravel(), ground(east, north).ravel() - zero])
+    i = (np.arange(CELLS)[:, None] * (CELLS + 1) + np.arange(CELLS)[None, :]).ravel()
+    faces = np.concatenate([np.column_stack([i, i + 1, i + CELLS + 2]), np.column_stack([i, i + CELLS + 2, i + CELLS + 1])])
+    land = trimesh.Trimesh(vertices, faces, process=False)
+    land.visual = trimesh.visual.TextureVisuals(uv=uv(vertices[:, 0], vertices[:, 1]), image=photo)
+    (model / "ground").mkdir(parents=True, exist_ok=True)
+    land.export(model / "ground" / "mesh.obj", include_normals=True)   # the renderer needs normals, or it draws plain white
+    if not (model / "ground" / "material_0.jpeg").exists():
+        sys.exit("The mesh exporter did not write ground/material_0.jpeg (a trimesh change?): the ground and roofs would be white.")
+    trimesh.Trimesh(vertices, faces, process=False).export(model / "ground" / "solid.stl")
+    return vertices[:, 2].min(), vertices[:, 2].max()
+
+
+# ------------------------------------------------------------------ building outlines
+
+def shape_of(b, flat):
     """The outline of a map building as a shape in metres; a relation's outer parts joined, its courtyards cut out."""
+    in_metres = lambda points: [flat.metres(p["lat"], p["lon"]) for p in points]
     if b["type"] == "way":
         return Polygon(in_metres(b["geometry"])) if len(b.get("geometry", [])) >= 4 else None
     lines = {"outer": [], "inner": []}
@@ -182,138 +180,176 @@ def shape_of(b):
     return outer.difference(unary_union(inner)) if inner else outer
 
 
-if found is None:
-    sys.exit("No building data: the map servers did not answer. Nothing was changed; try again in a few minutes.")
-if not found:
-    print("  the map has no buildings here", flush=True)
-edge = box(-HALF + 5, -HALF + 5, HALF - 5, HALF - 5)
-outlines = []
-for b in found or []:
-    try:
-        shape = shape_of(b)
-        shape = shape.buffer(0).intersection(edge) if shape is not None else None    # a building over the edge keeps the part inside
-    except Exception:
-        continue
-    for k, part in enumerate(getattr(shape, "geoms", [shape]) if shape is not None else []):
-        if part.geom_type == "Polygon" and part.area >= 6:
-            ring = np.asarray(part.exterior.coords)
-            outlines.append({"id": f'{b["id"]}.{k}' if k else b["id"], "tags": b.get("tags", {}), "e": ring[:, 0], "n": ring[:, 1], "poly": part})
-# ---- buildings OpenStreetMap lacks: machine-traced outlines from Overture Maps (cache/overture_buildings.geojson), where
-#      they do not overlap a mapped one. Each borrows the street and kind of its nearest mapped neighbour so it is drawn alike.
-extra = CACHE / "overture_buildings.geojson"
-if NAME.startswith("aberdeen") and extra.exists():
-    mapped = unary_union([o["poly"] for o in outlines])
-    for k, f in enumerate(json.loads(extra.read_text())["features"]):
-        if not any(src.get("dataset") == "Microsoft ML Buildings" for src in f["properties"].get("sources") or []):
+def outline(ident, tags, part):
+    ring = np.asarray(part.exterior.coords)
+    return {"id": ident, "tags": tags, "e": ring[:, 0], "n": ring[:, 1], "poly": part}
+
+
+def mapped_outlines(found, flat, edge):
+    """OpenStreetMap's buildings as outlines in metres. A building over the world's edge keeps the part inside."""
+    outlines = []
+    for b in found:
+        try:
+            shape = shape_of(b, flat)
+            shape = shape.buffer(0).intersection(edge) if shape is not None else None
+        except Exception:                             # a broken outline in the map: leave it out
             continue
-        rings = f["geometry"]["coordinates"] if f["geometry"]["type"] == "Polygon" else max(f["geometry"]["coordinates"], key=lambda r: len(r[0]))
-        part = Polygon(in_metres([{"lat": y, "lon": x} for x, y in rings[0]])).buffer(0).intersection(edge)
+        for k, part in enumerate(getattr(shape, "geoms", [shape]) if shape is not None else []):
+            if part.geom_type == "Polygon" and part.area >= 6:
+                outlines.append(outline(f'{b["id"]}.{k}' if k else b["id"], b.get("tags", {}), part))
+    return outlines
+
+
+def traced_outlines(file, outlines, flat, edge):
+    """Buildings OpenStreetMap lacks: machine-traced outlines from Overture Maps, where they do not overlap a mapped one.
+    Each borrows the street and kind of its nearest mapped neighbour so it is drawn alike. Its id is 'ml' and its number in the file."""
+    if not outlines:
+        return []
+    mapped = unary_union([o["poly"] for o in outlines])
+    clearance = mapped.buffer(0.3)
+    added, skipped = [], 0
+    for k, f in enumerate(json.loads(file.read_text())["features"]):
+        try:
+            if not any(src.get("dataset") == "Microsoft ML Buildings" for src in f["properties"].get("sources") or []):
+                continue
+            rings = f["geometry"]["coordinates"] if f["geometry"]["type"] == "Polygon" else max(f["geometry"]["coordinates"], key=lambda r: len(r[0]))
+            part = Polygon([flat.metres(p[1], p[0]) for p in rings[0]]).buffer(0).intersection(edge)
+        except (KeyError, TypeError, ValueError, IndexError):
+            skipped += 1
+            continue
         if part.geom_type != "Polygon" or part.area < 25 or part.intersection(mapped).area > 0.2 * part.area:
             continue
-        part = part.difference(mapped.buffer(0.3))
+        part = part.difference(clearance)
         part = max(getattr(part, "geoms", [part]), key=lambda g: g.area)
-        near = min(outlines, key=lambda o: o["poly"].distance(part) if o["poly"].area > 60 else 1e9)
+        near = min(outlines + added, key=lambda o: o["poly"].distance(part) if o["poly"].area > 60 else 1e9)   # a traced neighbour counts too
         tags = {"building": "yes", "source": "traced"}
         if part.area >= 70 and near["poly"].distance(part) < 40:
             tags.update({kk: v for kk, v in near["tags"].items() if kk in ("building", "addr:street", "building:levels")})
-        ring = np.asarray(part.exterior.coords)
-        outlines.append({"id": f"ml{k}", "tags": tags, "e": ring[:, 0], "n": ring[:, 1], "poly": part})
-    print(f"  traced buildings added: {sum(1 for o in outlines if str(o['id']).startswith('ml'))}", flush=True)
-(CACHE / f"{NAME}_outlines.json").write_text(json.dumps([{"id": o["id"], "tags": o["tags"], "ring": np.round(np.column_stack([o["e"], o["n"]]), 2).tolist()} for o in outlines]))
+        added.append(outline(f"ml{k}", tags, part))
+    print(f"  traced buildings added: {len(added)}" + (f" ({skipped} unreadable ones left out)" if skipped else ""), flush=True)
+    return added
 
-# ---- the map for the steering page: the same photo from above, with street and place names on it
-names = {}
-try:
-    q = f'[out:json][timeout:60];way["highway"]["name"]({lat_s},{lon_w},{lat_n},{lon_e});out tags geom;'
-    for w in json.loads(get("https://overpass-api.de/api/interpreter", urllib.parse.urlencode({"data": q}).encode(), timeout=90))["elements"]:
+
+# ------------------------------------------------------------------ the survey
+
+def load_survey(folder, flat):
+    """What the Street View survey recorded (zone_*.json): each building's real look, buildings the map lacks, and
+    the walls, hedges and trees between. A file or entry that cannot be read is left out and counted."""
+    survey = {"buildings": {}, "missing": [], "street": []}
+    to_en = lambda p: list(flat.metres(float(p[0]), float(p[1])))
+    dropped = 0
+    for file in sorted(folder.glob("zone_*.json")):
+        try:
+            zone = json.loads(file.read_text())
+            if not isinstance(zone, dict):
+                raise ValueError("not a zone record")
+        except ValueError as e:
+            print("  survey file unreadable:", file.name, repr(e)[:60], flush=True)
+            continue
+        for rec in zone.get("buildings") or []:
+            if isinstance(rec, dict) and "id" in rec:
+                survey["buildings"][str(rec["id"])] = rec
+        for m in zone.get("missing_from_map") or []:
+            try:
+                e, n = to_en([m["lat"], m["lon"]])
+                survey["missing"].append({**m, "e": e, "n": n})
+            except (KeyError, TypeError, ValueError):
+                dropped += 1
+        for st in zone.get("street_level") or []:
+            try:
+                survey["street"].append({**st, "from_en": to_en(st["from"]), "to_en": to_en(st["to"]) if st.get("to") else None})
+            except (KeyError, TypeError, ValueError, IndexError):
+                dropped += 1
+    if survey["buildings"]:
+        print(f"  survey: {len(survey['buildings'])} buildings, {len(survey['missing'])} unmapped, {len(survey['street'])} street items"
+              + (f" ({dropped} unreadable entries left out)" if dropped else ""), flush=True)
+    return survey
+
+
+# ------------------------------------------------------------------ the steering page's map
+
+def street_names(bounds, flat):
+    """The named streets, each with where its name goes (the middle of its longest stretch) and which way it runs."""
+    (lat_s, lat_n), (lon_w, lon_e) = bounds
+    found = ask_map(f'[out:json][timeout:60];way["highway"]["name"]({lat_s},{lon_w},{lat_n},{lon_e});out tags geom;', timeout=90)
+    if found is None:
+        print("  street names not available", flush=True)
+        return []
+    names = {}
+    for w in found:
         pts = w.get("geometry", [])
         if w["tags"].get("highway") in ("footway", "path", "steps", "cycleway", "service") or len(pts) < 2:
             continue
-        e = [(p["lon"] - LON0) * M_PER_DEG * math.cos(math.radians(LAT0)) for p in pts]
-        n = [(p["lat"] - LAT0) * M_PER_DEG for p in pts]
+        e, n = zip(*(flat.metres(p["lat"], p["lon"]) for p in pts))
         length = sum(math.hypot(e[i + 1] - e[i], n[i + 1] - n[i]) for i in range(len(e) - 1))
         m = len(e) // 2
         if max(abs(e[m]), abs(n[m])) < HALF - 30 and length > names.get(w["tags"]["name"], (0,))[0]:
             a, b = max(m - 1, 0), min(m + 1, len(e) - 1)
             turn = math.degrees(math.atan2(n[b] - n[a], e[b] - e[a]))
             names[w["tags"]["name"]] = (length, {"t": w["tags"]["name"], "e": round(e[m]), "n": round(n[m]), "turn": round((turn + 90) % 180 - 90), "road": True})
-except Exception as e:
-    print("  street names not available:", repr(e)[:80], flush=True)
-places = [v[1] for v in names.values() if v[0] > 60]
-places += [{"t": o["tags"]["name"], "e": round(float(o["e"].mean())), "n": round(float(o["n"].mean()))} for o in outlines if o["tags"].get("name") and "Substation" not in o["tags"]["name"]]
-maps = Path(__file__).parent / "maps"
-maps.mkdir(exist_ok=True)
-photo.resize((2048, 2048), Image.LANCZOS).save(maps / f"{NAME}.jpg", quality=88)
-(maps / f"{NAME}.json").write_text(json.dumps({"half": HALF, "places": places}))
+    return [v[1] for v in names.values() if v[0] > 60]
 
-# ---- what the Street View survey recorded for each building (survey/out/zone_*.json), if this place has been surveyed
-survey = {"buildings": {}, "missing": [], "street": []}
-to_en = lambda p: [(float(p[1]) - LON0) * M_PER_DEG * math.cos(math.radians(LAT0)), (float(p[0]) - LAT0) * M_PER_DEG]
-for file in sorted((Path(__file__).parent / "survey" / "out").glob("zone_*.json")) if NAME.startswith("aberdeen") else []:
-    try:
-        zone = json.loads(file.read_text())
-    except Exception as e:
-        print("  survey file unreadable:", file.name, repr(e)[:60], flush=True)
-        continue
-    for rec in zone.get("buildings", []):
-        if isinstance(rec, dict) and "id" in rec:
-            survey["buildings"][str(rec["id"])] = rec
-    for m in zone.get("missing_from_map") or []:
-        try:
-            survey["missing"].append({**m, "e": to_en([m["lat"], m["lon"]])[0], "n": to_en([m["lat"], m["lon"]])[1]})
-        except Exception:
-            pass
-    for st in zone.get("street_level") or []:
-        try:
-            survey["street"].append({**st, "from_en": to_en(st["from"]), "to_en": to_en(st["to"]) if st.get("to") else None})
-        except Exception:
-            pass
-if survey["buildings"]:
-    print(f"  survey: {len(survey['buildings'])} buildings, {len(survey['missing'])} unmapped, {len(survey['street'])} street items", flush=True)
-soups, pictures, solids, counts = buildings.make(outlines, ground, zero, uv, HALF, survey)
-shutil.rmtree(MODEL / "buildings", ignore_errors=True)
-(MODEL / "buildings").mkdir(parents=True)
-visuals = []                                                       # (mesh file, picture file) for every wall and roof material
-for name, soup in soups.items():
-    soup.write(MODEL / "buildings" / f"{name}.obj")
-    if name == "roof_photo":
-        visuals.append((f"buildings/{name}.obj", "ground/material_0.jpeg"))
-    else:
-        pictures[name].save(MODEL / "buildings" / f"{name}.jpg", quality=92)
-        visuals.append((f"buildings/{name}.obj", f"buildings/{name}.jpg"))
-if solids:
-    trimesh.util.concatenate(solids).export(MODEL / "buildings" / "solid.stl")
 
-# ---- the Gazebo model and world
-def visual(name, mesh, picture):
-    return f"""
-      <visual name="{name}"><geometry><mesh><uri>{mesh}</uri></mesh></geometry>
+def write_page_map(name, photo, places, flat):
+    """The same photo from above, smaller, with street and place names: the steering page's mini-map."""
+    maps = HERE / "maps"
+    maps.mkdir(exist_ok=True)
+    photo.resize((2048, 2048), Image.LANCZOS).save(maps / f"{name}.jpg", quality=88)
+    (maps / f"{name}.json").write_text(json.dumps({"half": HALF, "lat0": flat.lat0, "lon0": flat.lon0, "north_m": flat.north_m, "east_m": flat.east_m,
+                                                    "places": places, "credits": CREDITS}))
+
+
+# ------------------------------------------------------------------ the Gazebo model and world
+
+def write_buildings(model, soups, pictures, solids):
+    """One mesh file and one picture per wall or roof material. Returns (mesh, picture) pairs for the model file."""
+    shutil.rmtree(model / "buildings", ignore_errors=True)
+    (model / "buildings").mkdir(parents=True, exist_ok=True)
+    visuals = []
+    for name, soup in soups.items():
+        soup.write(model / "buildings" / f"{name}.obj")
+        if name == "roof_photo":
+            visuals.append((f"buildings/{name}.obj", "ground/material_0.jpeg"))
+        else:
+            pictures[name].save(model / "buildings" / f"{name}.jpg", quality=92)
+            visuals.append((f"buildings/{name}.obj", f"buildings/{name}.jpg"))
+    if solids:
+        trimesh.util.concatenate(solids).export(model / "buildings" / "solid.stl")
+    return visuals
+
+
+def write_model(model, name, visuals, has_buildings, flat):
+    def visual(label, mesh, picture):
+        return f"""
+      <visual name="{label}"><geometry><mesh><uri>{mesh}</uri></mesh></geometry>
         <material><ambient>1 1 1 1</ambient><diffuse>1 1 1 1</diffuse><specular>0 0 0 1</specular>
-          <pbr><metal><albedo_map>model://{NAME}_place/{picture}</albedo_map><metalness>0</metalness><roughness>1</roughness></metal></pbr>
+          <pbr><metal><albedo_map>model://{name}_place/{picture}</albedo_map><metalness>0</metalness><roughness>1</roughness></metal></pbr>
         </material></visual>"""
 
-
-links = '\n      <collision name="ground_collision"><geometry><mesh><uri>ground/solid.stl</uri></mesh></geometry></collision>'
-links += visual("ground_visual", "ground/mesh.obj", "ground/material_0.jpeg")
-if solids:
-    links += '\n      <collision name="buildings_collision"><geometry><mesh><uri>buildings/solid.stl</uri></mesh></geometry></collision>'
-links += "".join(visual(Path(mesh).stem, mesh, picture) for mesh, picture in visuals)
-(MODEL / "model.sdf").write_text(f"""<?xml version="1.0"?>
+    links = '\n      <collision name="ground_collision"><geometry><mesh><uri>ground/solid.stl</uri></mesh></geometry></collision>'
+    links += visual("ground_visual", "ground/mesh.obj", "ground/material_0.jpeg")
+    if has_buildings:
+        links += '\n      <collision name="buildings_collision"><geometry><mesh><uri>buildings/solid.stl</uri></mesh></geometry></collision>'
+    links += "".join(visual(Path(mesh).stem, mesh, picture) for mesh, picture in visuals)
+    (model / "model.sdf").write_text(f"""<?xml version="1.0"?>
 <sdf version="1.9">
-  <model name="{NAME}_place">
+  <model name="{name}_place">
     <static>true</static>
     <link name="link">{links}
     </link>
   </model>
 </sdf>
 """)
-(MODEL / "model.config").write_text(f"""<?xml version="1.0"?>
-<model><name>{NAME}_place</name><version>1.0</version><sdf version="1.9">model.sdf</sdf>
-<description>Real terrain, satellite photo and buildings around {LAT0}, {LON0}. Data: Mapzen/AWS elevation, Esri World Imagery, OpenStreetMap (ODbL).</description></model>
+    (model / "model.config").write_text(f"""<?xml version="1.0"?>
+<model><name>{name}_place</name><version>1.0</version><sdf version="1.9">model.sdf</sdf>
+<description>Real terrain, aerial photo and buildings around {flat.lat0}, {flat.lon0}. {CREDITS}</description></model>
 """)
-(GZ / "worlds" / f"{NAME}.sdf").write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+
+
+def write_world(name, flat, zero):
+    (GZ / "worlds" / f"{name}.sdf").write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
 <sdf version="1.9">
-  <world name="{NAME}">
+  <world name="{name}">
     <physics type="ode">
       <max_step_size>0.004</max_step_size>
       <real_time_factor>1.0</real_time_factor>
@@ -329,7 +365,7 @@ links += "".join(visual(Path(mesh).stem, mesh, picture) for mesh, picture in vis
       <shadows>true</shadows>
       <sky></sky>
     </scene>
-    <include><uri>model://{NAME}_place</uri><pose>0 0 0 0 0 0</pose></include>
+    <include><uri>model://{name}_place</uri><pose>0 0 0 0 0 0</pose></include>
     <light name="sunUTC" type="directional">
       <pose>0 0 500 0 -0 0</pose>
       <cast_shadows>true</cast_shadows>
@@ -343,12 +379,76 @@ links += "".join(visual(Path(mesh).stem, mesh, picture) for mesh, picture in vis
     <spherical_coordinates>
       <surface_model>EARTH_WGS84</surface_model>
       <world_frame_orientation>ENU</world_frame_orientation>
-      <latitude_deg>{LAT0}</latitude_deg>
-      <longitude_deg>{LON0}</longitude_deg>
+      <latitude_deg>{flat.lat0}</latitude_deg>
+      <longitude_deg>{flat.lon0}</longitude_deg>
       <elevation>{zero:.1f}</elevation>
     </spherical_coordinates>
   </world>
 </sdf>
 """)
-print(f"built '{NAME}': {2 * HALF:.0f} m square, ground from {vertices[:, 2].min():+.1f} to {vertices[:, 2].max():+.1f} m around the centre, "
-      f"{sum(counts.values())} buildings ({', '.join(f'{v} {k}' for k, v in sorted(counts.items()))}). Centre ground is {zero:.1f} m above sea level.")
+
+
+# ------------------------------------------------------------------ putting it together
+
+def arguments():
+    p = argparse.ArgumentParser(description="Build a Gazebo world of a real place.", epilog="e.g.  build_real_world.py aberdeen")
+    p.add_argument("name", help="the world's name: small letters, digits and _ (it becomes a folder that is rewritten)")
+    p.add_argument("lat", nargs="?", type=float, help="centre latitude, if the place has no file in places/")
+    p.add_argument("lon", nargs="?", type=float, help="centre longitude")
+    p.add_argument("--place", help="which places/<place>.json to use (default: the name, without a trailing _preview)")
+    a = p.parse_args()
+    if not re.fullmatch(r"[a-z0-9_]+", a.name):
+        p.error("NAME may only have small letters, digits and _")
+    return a
+
+
+def main():
+    a = arguments()
+    place_file = geo.PLACES / f"{a.place or a.name.removesuffix('_preview')}.json"
+    place = buildings.load_place(place_file)
+    centre = place.get("centre") or {}
+    lat0, lon0 = (a.lat, a.lon) if a.lat is not None and a.lon is not None else (centre.get("lat"), centre.get("lon"))
+    if lat0 is None or lon0 is None:
+        sys.exit(f"Where is it? Give a latitude and longitude, or add a centre to {place_file}.")
+    flat = geo.Flat(lat0, lon0)
+    model = GZ / "models" / f"{a.name}_place"
+    (lat_s, _), (lat_n, _) = flat.latlon(0.0, -HALF), flat.latlon(0.0, HALF)
+    (_, lon_w), (_, lon_e) = flat.latlon(-HALF, 0.0), flat.latlon(HALF, 0.0)
+    bounds = ((lat_s, lat_n), (lon_w, lon_e))
+
+    print("ground heights ...", flush=True)
+    ground = ground_heights(flat, bounds)
+    zero = float(ground(0.0, 0.0))                    # the simulator's height zero: the ground at the centre
+    print("aerial photo ...", flush=True)
+    photo = aerial_photo(bounds)
+
+    print("buildings ...", flush=True)                # asked for before anything is written, so a failure changes nothing
+    found = ask_map(f'[out:json][timeout:90];(way["building"]({lat_s},{lon_w},{lat_n},{lon_e});'
+                    f'relation["building"]({lat_s},{lon_w},{lat_n},{lon_e}););out tags geom;')   # relations: big buildings drawn in several parts
+    if found is None:
+        sys.exit("No building data: the map servers did not answer. Nothing was changed; try again in a few minutes.")
+    if not found:
+        print("  the map has no buildings here", flush=True)
+    edge = box(-HALF + 5, -HALF + 5, HALF - 5, HALF - 5)
+    outlines = mapped_outlines(found, flat, edge)
+    traced = HERE / place["traced_outlines"] if place.get("traced_outlines") else None
+    if traced and traced.exists():
+        outlines += traced_outlines(traced, outlines, flat, edge)
+    (CACHE / f"{a.name}_outlines.json").write_text(json.dumps(
+        [{"id": o["id"], "tags": o["tags"], "ring": np.round(np.column_stack([o["e"], o["n"]]), 2).tolist()} for o in outlines]))
+    survey = load_survey(HERE / place["survey"], flat) if place.get("survey") else {}
+
+    low, high = write_ground(model, ground, zero, photo)
+    named = [{"t": o["tags"]["name"], "e": round(float(o["e"].mean())), "n": round(float(o["n"].mean()))}
+             for o in outlines if o["tags"].get("name") and "Substation" not in o["tags"]["name"]]
+    write_page_map(a.name, photo, street_names(bounds, flat) + named, flat)
+    soups, pictures, solids, counts = buildings.make(outlines, ground, zero, uv, survey, place)
+    visuals = write_buildings(model, soups, pictures, solids)
+    write_model(model, a.name, visuals, bool(solids), flat)
+    write_world(a.name, flat, zero)
+    print(f"built '{a.name}': {2 * HALF:.0f} m square, ground from {low:+.1f} to {high:+.1f} m around the centre, "
+          f"{sum(counts.values())} buildings ({', '.join(f'{v} {k}' for k, v in sorted(counts.items()))}). Centre ground is {zero:.1f} m above sea level.")
+
+
+if __name__ == "__main__":
+    main()
