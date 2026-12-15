@@ -21,6 +21,7 @@ const show = () => {
   $('view').src = view === 'real' ? '' : CAM + (chase ? 'chase' : 'video') + '?' + Date.now();   // a fresh connection every time, so a picture that stalled (simulator restarted) comes back
   $('view').style.visibility = view === 'real' ? 'hidden' : '';
   $('g3d').style.display = view === 'real' ? 'block' : 'none';
+  $('video').classList.toggle('real', view === 'real');               // the camera's crosshair and grid belong to the camera views
   $('tdrone').classList.toggle('on', view === 'drone');
   $('tcam').classList.toggle('on', view === 'camera');
   $('treal').classList.toggle('on', view === 'real');
@@ -31,6 +32,8 @@ $('swap').onclick = e => { const b = e.target.closest('b'); if (b && views.inclu
 $('railview').onclick = swap;
 $('treal').style.display = window.GKEY ? '' : 'none';
 
+const GROUND = 10;                                                // the camera aims at heights above sea level; the beach front is about 10 m up
+const SIZE = 12;                                                  // how many times life size the X500 is drawn in the real city
 function startReal() {                                            // loads Google's photo-real 3D map once
   if (real.started) return;
   real.started = true;
@@ -39,8 +42,13 @@ function startReal() {                                            // loads Googl
       const lib = await google.maps.importLibrary('maps3d');
       real.map = new lib.Map3DElement({ center: { lat: place.lat0, lng: place.lon0, altitude: 30 }, range: 60, tilt: 68, heading: 0, mode: lib.MapMode ? lib.MapMode.SATELLITE : 'SATELLITE', defaultUIHidden: true });
       $('g3d').append(real.map);
-      const Mark = lib.Marker3DElement;
-      if (Mark) { real.mark = new Mark({ position: { lat: place.lat0, lng: place.lon0, altitude: 30 }, altitudeMode: lib.AltitudeMode ? lib.AltitudeMode.RELATIVE_TO_GROUND : 'RELATIVE_TO_GROUND', extruded: true, label: 'DRONE' }); real.map.append(real.mark); }
+      // our own X500 (maps/drone.glb, built from Gazebo's meshes by make_drone_model.py), drawn SIZE times life size so it
+      // can be seen from a filming distance; the red pin is only a fallback if this Google version cannot show models
+      const ground = lib.AltitudeMode ? lib.AltitudeMode.RELATIVE_TO_GROUND : 'RELATIVE_TO_GROUND';
+      const start = { lat: place.lat0, lng: place.lon0, altitude: 1 };
+      if (lib.Model3DElement) real.mark = new lib.Model3DElement({ src: '/drone.glb', position: start, altitudeMode: ground, scale: SIZE, orientation: { heading: 0, tilt: 0, roll: 0 } });
+      else if (lib.Marker3DElement) real.mark = new lib.Marker3DElement({ position: start, altitudeMode: ground, extruded: true, label: 'DRONE' });
+      if (real.mark) { real.model = !!lib.Model3DElement; real.map.append(real.mark); }
       requestAnimationFrame(glide);
     } catch (e) { $('g3dmsg').textContent = 'Google 3D view did not start: ' + e.message; }
   };
@@ -56,12 +64,16 @@ function glide() {                                                // the camera 
   const n = real.now || (real.now = { ...real.want }), w = real.want, f = 0.12;
   n.lat += (w.lat - n.lat) * f; n.lon += (w.lon - n.lon) * f; n.height += (w.height - n.height) * f;
   n.heading += (((w.heading - n.heading) % 360 + 540) % 360 - 180) * f;
-  const at = { lat: n.lat, lng: n.lon, altitude: Math.max(1, n.height) };
-  // Google's 3D city is built from aircraft photos: it looks real from the air and lumpy up close, so the camera
-  // films from well behind and above, like a drone shot, and pulls further back and looks further down as the drone climbs
+  n.roll += ((w.roll || 0) - (n.roll || 0)) * f; n.pitch += ((w.pitch || 0) - (n.pitch || 0)) * f;
+  const at = { lat: n.lat, lng: n.lon, altitude: GROUND + Math.max(1, n.height) };
+  // Google's 3D city is built from aircraft photos: it looks real from the air and lumpy up close, so the camera films
+  // from behind and above like a chase drone, pulling back and looking further down as the drone climbs
   real.map.center = at; real.map.heading = (n.heading + 360) % 360;
-  real.map.tilt = 62 - Math.min(14, Math.max(0, n.height) / 8); real.map.range = 200 + Math.max(0, n.height) * 2.5;
-  if (real.mark) real.mark.position = at;
+  real.map.tilt = 66 - Math.min(14, Math.max(0, n.height) / 8); real.map.range = 55 + Math.max(0, n.height) * 1.2;
+  if (real.mark) {
+    real.mark.position = { lat: n.lat, lng: n.lon, altitude: Math.max(0, n.height) + 0.26 * SIZE };   // its legs hang 0.26 m below the body
+    if (real.model) real.mark.orientation = { heading: (n.heading + 360) % 360, tilt: n.pitch || 0, roll: n.roll || 0 };
+  }
   if (!real.shown) { real.shown = true; $('g3dmsg').textContent = ''; }
 }
 show();
@@ -249,7 +261,7 @@ $('snd').onclick = () => sound.toggle();
 
 function update(t) {
   sound.follow(t);
-  if (t && t.lat) real.want = { lat: t.lat, lon: t.lon, height: t.height, heading: t.heading };
+  if (t && t.lat) real.want = { lat: t.lat, lon: t.lon, height: t.height, heading: t.heading, roll: t.roll, pitch: t.pitch };
   if (!t) { $('amber').textContent = 'WAITING FOR DRONE'; return; }
   const tilt = Math.hypot(t.roll, t.pitch);
   $('amber').textContent = `${t.mode} • ${t.height.toFixed(1)} M`;

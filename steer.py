@@ -280,7 +280,8 @@ def command(name):
 
 HERE = Path(__file__).parent
 FILES = {"/": ("steer_page.html", "text/html; charset=utf-8"), "/steer_page.js": ("steer_page.js", "text/javascript; charset=utf-8"),
-         "/map.jpg": ("maps/aberdeen.jpg", "image/jpeg"), "/map.json": ("maps/aberdeen.json", "application/json")}   # the place from above, made by build_real_world.py
+         "/map.jpg": ("maps/aberdeen.jpg", "image/jpeg"), "/map.json": ("maps/aberdeen.json", "application/json"),
+         "/drone.glb": ("maps/drone.glb", "model/gltf-binary")}   # the place from above, made by build_real_world.py
 
 
 class Handler(BaseHTTPRequestHandler):
