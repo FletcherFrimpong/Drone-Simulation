@@ -47,6 +47,7 @@ Another place: add `places/<name>.json` with at least a `centre`, or give a lati
 | `camera_view.py` | Serves the drone camera and a smooth chase camera as pictures |
 | `drone.py` | Flying from the command line |
 | `preview_world.py` | Renders pictures of a built world without starting the autopilot |
+| `ai_walls.py` | Paints each surveyed building's front wall with OpenAI's Astra model from our written survey notes (no Google images sent); pictures in `textures/ai/` |
 | `tests/` | Quick checks: `.venv/bin/python -m unittest discover tests` |
 
 ## Setting up on a new Mac

@@ -248,6 +248,11 @@ def load_survey(folder, flat):
             continue
         for rec in zone.get("buildings") or []:
             if isinstance(rec, dict) and "id" in rec:
+                try:                          # where the surveyor stood for the first photo: the street side of the building
+                    lat, lon = (float(x) for x in str((rec.get("shots") or [])[0]).split("_")[:2])
+                    rec = {**rec, "viewer_en": list(flat.metres(lat, lon))}
+                except (IndexError, ValueError):
+                    pass
                 survey["buildings"][str(rec["id"])] = rec
         for m in zone.get("missing_from_map") or []:
             try:

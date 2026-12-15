@@ -555,6 +555,10 @@ class Plan:
         self.__dict__.update(facts)
 
 
+AI_WALLS = Path(__file__).parent / "textures" / "ai"   # front walls painted by ai_walls.py, one picture per building id
+AI_SIDE = 1024                                          # those pictures are cut to this width: enough for the camera, light on the GPU
+
+
 class Builder:
     """Turns building outlines into walls, roofs and signs, one building at a time: add() each, then finish()."""
     SMALL_KINDS = ("yes", "service", "shed", "hut", "kiosk", "garage", "garages", "toilets", "container")
@@ -566,6 +570,7 @@ class Builder:
         self.surveyed = survey.get("buildings", {})
         self.soups, self.solids, self.counts = {}, [], {}
         self.signs, self.fronts, self.plains, self.placed = {}, {}, {}, []
+        self.ai = {}                  # material -> (picture file, metres of wall the picture shows across)
         self.real_roof = FromAbove(self.soup("roof_photo"), photo_uv)
 
     # ---- small helpers
@@ -721,6 +726,17 @@ class Builder:
             p.look = surveyed_look(real, max(1, min(storeys, 14)), not p.pitched)
             p.material = "look_%08x_%d" % (zlib.crc32(repr(sorted(p.look.items())).encode()), round(p.height * 2))
             self.fronts[p.material] = (p.look, p.height + (0.0 if p.pitched else self.PARAPET))
+        painted = AI_WALLS / f"{b['id']}.jpg"
+        if painted.exists() and usable(real):     # a picture of its own front wall wins over any drawn look; the other walls keep one
+            try:
+                storeys = max(1, min(int(real.get("storeys") or 1), 14))
+            except (TypeError, ValueError):
+                storeys = 1
+            side = self.fronts[p.material][0] if p.material else surveyed_look(real, storeys, not p.pitched)
+            p.material = f"ai_{b['id']}"
+            self.fronts[p.material] = (side, p.height + (0.0 if p.pitched else self.PARAPET))
+            self.ai[p.material] = (painted, float(json.loads(painted.with_suffix(".json").read_text())["wide_m"]))
+            self.count("painted walls")
         p.eave = z_floor + p.height
         p.ring = np.asarray(poly.exterior.coords)
         return p
@@ -731,6 +747,17 @@ class Builder:
         seg = p.ring[1:] - p.ring[:-1]                # longest wall: where a shop or shed has its front
         front = seg[np.argmax(np.hypot(seg[:, 0], seg[:, 1]))]
         front = np.array([front[1], -front[0]]) / np.hypot(*front)
+        viewer = (p.real or {}).get("viewer_en")
+        if p.material in self.ai and viewer:          # a painted wall goes on the side the surveyor photographed
+            best = -2.0
+            for a, c in zip(p.ring[:-1], p.ring[1:]):
+                L = float(np.hypot(*(c - a)))
+                if L > 4:
+                    normal = np.array([(c - a)[1], -(c - a)[0]]) / L
+                    to_viewer = np.asarray(viewer, float) - (a + c) / 2
+                    score = float(normal @ to_viewer) / max(float(np.hypot(*to_viewer)), 1e-6)
+                    if score > best:
+                        best, front = score, normal
         metric = lambda z0, z1: (0.0, (z1 - z0) / (2 * (s["hs"] or s["hg"] / 2)))    # plain wall: picture at true scale
         for r in [p.poly.exterior] + list(p.poly.interiors):
             pts = np.asarray(r.coords)
@@ -754,7 +781,9 @@ class Builder:
                 else:
                     band(f"{style}_blank", p.z_base, p.z_floor, *((0.02, 0.1) if p.shed else metric(p.z_base, p.z_floor)))
                 if p.material:                        # one painted picture for the whole wall height
-                    band(p.material + ("_front" if is_front else "_side"), p.z_floor, p.eave + (0.0 if p.pitched else self.PARAPET), 0.0, 1.0, ua=off / 4, ub=off / 4 + L / 24)
+                    across = self.ai[p.material][1] if is_front and p.material in self.ai else 24    # metres one picture covers
+                    band(p.material + ("_front" if is_front else "_side"), p.z_floor, p.eave + (0.0 if p.pitched else self.PARAPET), 0.0, 1.0,
+                         ua=off / 4, ub=off / 4 + L / across)
                     continue
                 if p.shed:
                     band(f"{style}_{'ground' if is_front and not narrow else 'blank'}", p.z_floor, p.eave, 0.0, 1.0)
@@ -824,6 +853,9 @@ class Builder:
         for material, (spec, height) in self.fronts.items():
             seed = zlib.crc32(material.encode())
             pictures[material + "_front"], pictures[material + "_side"] = front_picture(spec, height, True, seed), front_picture(spec, height, False, seed)
+            if material in self.ai:
+                im = Image.open(self.ai[material][0]).convert("RGB")
+                pictures[material + "_front"] = im.resize((AI_SIDE, round(AI_SIDE * im.height / im.width)), Image.LANCZOS)
         for material, rgb in self.plains.items():
             pictures[material] = Tex(4.0, 4.0, 64, 64, rgb, zlib.crc32(material.encode()), 5, 3).im
         if "leaf" in self.soups:
