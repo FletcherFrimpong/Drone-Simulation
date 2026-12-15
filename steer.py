@@ -280,8 +280,7 @@ def command(name):
 
 HERE = Path(__file__).parent
 FILES = {"/": ("steer_page.html", "text/html; charset=utf-8"), "/steer_page.js": ("steer_page.js", "text/javascript; charset=utf-8"),
-         "/map.jpg": ("maps/aberdeen.jpg", "image/jpeg"), "/map.json": ("maps/aberdeen.json", "application/json"),
-         "/drone.glb": ("maps/drone.glb", "model/gltf-binary")}   # the place from above, made by build_real_world.py
+         "/map.jpg": ("maps/aberdeen.jpg", "image/jpeg"), "/map.json": ("maps/aberdeen.json", "application/json")}   # the place from above, made by build_real_world.py
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -303,6 +302,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_error(403)           # another website must not be able to load the key
             kept = HERE / ".google_maps_key"
             self.reply("window.GKEY=" + json.dumps(kept.read_text().strip() if kept.exists() else "") + ";", "text/javascript")
+        elif re.fullmatch(r"/models/[a-z_]+\.glb", self.path.split("?")[0]):   # the drone drawn in the real city, made by make_drone_model.py
+            model = HERE / "maps" / self.path.split("?")[0].removeprefix("/models/")
+            if not model.exists():
+                return self.send_error(404)
+            self.reply(model.read_bytes(), "model/gltf-binary")
         elif self.path.split("?")[0] in FILES:        # read fresh each time, so the page can be edited without restarting this
             name, kind = FILES[self.path.split("?")[0]]
             if not (HERE / name).exists():

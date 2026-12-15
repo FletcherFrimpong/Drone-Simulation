@@ -11,29 +11,42 @@ addEventListener('resize', fit); fit();
 
 const post = (path, body) => fetch(path, {method: 'POST', body: JSON.stringify(body)}).catch(() => {});
 
-// ---- the pictures: the drone seen from just behind, what its own camera sees, or the real city (Google's 3D model)
+// ---- the pictures: the drone seen from just behind, or what its own camera sees; each either in our drawn world
+// (Gazebo) or, with "Real city" switched on, in Google's photo-real 3D Aberdeen
 const place = { lat0: 57.1553, lon0: -2.078 };      // the world's centre: replaced by what /map.json says as soon as it loads
-const views = ['drone', 'camera'].concat(window.GKEY ? ['real'] : []);
+const views = ['drone', 'camera'];
+let realOn = !!window.GKEY && (localStorage.getItem('real') === '1' || localStorage.getItem('view') === 'real');
 let view = views.includes(localStorage.getItem('view')) ? localStorage.getItem('view') : 'drone', chase = view !== 'camera';
-const real = { map: null, mark: null, want: null, now: null };
+const real = { map: null, parts: [], want: null, now: null, spin: 0 };
+const inReal = () => realOn && !!window.GKEY;
 const show = () => {
   chase = view !== 'camera';
-  $('view').src = view === 'real' ? '' : CAM + (chase ? 'chase' : 'video') + '?' + Date.now();   // a fresh connection every time, so a picture that stalled (simulator restarted) comes back
-  $('view').style.visibility = view === 'real' ? 'hidden' : '';
-  $('g3d').style.display = view === 'real' ? 'block' : 'none';
-  $('video').classList.toggle('real', view === 'real');               // the camera's crosshair and grid belong to the camera views
+  $('view').src = inReal() ? '' : CAM + (chase ? 'chase' : 'video') + '?' + Date.now();   // a fresh connection every time, so a picture that stalled (simulator restarted) comes back
+  $('view').style.visibility = inReal() ? 'hidden' : '';
+  $('g3d').style.display = inReal() ? 'block' : 'none';
+  $('video').classList.toggle('realmap', inReal());
+  $('video').classList.toggle('real', inReal() && chase);           // the crosshair and grid belong to the camera's own view
   $('tdrone').classList.toggle('on', view === 'drone');
   $('tcam').classList.toggle('on', view === 'camera');
-  $('treal').classList.toggle('on', view === 'real');
-  if (view === 'real') startReal();
+  $('treal').classList.toggle('on', inReal());
+  if (inReal()) startReal();
 };
-const swap = () => { view = views[(views.indexOf(view) + 1) % views.length]; localStorage.setItem('view', view); show(); };
-$('swap').onclick = e => { const b = e.target.closest('b'); if (b && views.includes(b.dataset.v)) { view = b.dataset.v; localStorage.setItem('view', view); show(); } else swap(); };
+const pick = v => { view = v; localStorage.setItem('view', view); show(); };
+const swap = () => pick(views[(views.indexOf(view) + 1) % views.length]);
+$('swap').onclick = e => {
+  const b = e.target.closest('b');
+  if (b && b.dataset.v === 'real') { realOn = !realOn; localStorage.setItem('real', realOn ? '1' : '0'); show(); }
+  else if (b && views.includes(b.dataset.v)) pick(b.dataset.v);
+  else swap();
+};
 $('railview').onclick = swap;
 $('treal').style.display = window.GKEY ? '' : 'none';
 
-const GROUND = 10;                                                // the camera aims at heights above sea level; the beach front is about 10 m up
-const SIZE = 12;                                                  // how many times life size the X500 is drawn in the real city
+const GROUND = 10;      // Google's camera aims at heights above sea level; the beach front is about 10 m up
+const SIZE = 8;         // how many times life size the X500 is drawn, so it can be seen from a filming distance
+const ROTORS = [[0.174, -0.174, 1], [-0.174, 0.174, 1], [0.174, 0.174, -1], [-0.174, -0.174, -1]];   // forward, left (m), and turn (1 = counter-clockwise), from PX4's model.sdf
+const LEGS = 0.228, SHAFT = 0.06;                                 // the legs hang 0.228 m below the body; propellers sit 0.06 m above it
+const deg = a => ((a % 360) + 360) % 360;                         // Google takes every angle as 0–360
 function startReal() {                                            // loads Google's photo-real 3D map once
   if (real.started) return;
   real.started = true;
@@ -42,13 +55,17 @@ function startReal() {                                            // loads Googl
       const lib = await google.maps.importLibrary('maps3d');
       real.map = new lib.Map3DElement({ center: { lat: place.lat0, lng: place.lon0, altitude: 30 }, range: 60, tilt: 68, heading: 0, mode: lib.MapMode ? lib.MapMode.SATELLITE : 'SATELLITE', defaultUIHidden: true });
       $('g3d').append(real.map);
-      // our own X500 (maps/drone.glb, built from Gazebo's meshes by make_drone_model.py), drawn SIZE times life size so it
-      // can be seen from a filming distance; the red pin is only a fallback if this Google version cannot show models
+      // our own X500, built from Gazebo's meshes by make_drone_model.py: the body, plus four propellers that this page
+      // spins itself (Google's map can't play glTF animations), each with a see-through disc shown while it's spinning fast
       const ground = lib.AltitudeMode ? lib.AltitudeMode.RELATIVE_TO_GROUND : 'RELATIVE_TO_GROUND';
-      const start = { lat: place.lat0, lng: place.lon0, altitude: 1 };
-      if (lib.Model3DElement) real.mark = new lib.Model3DElement({ src: '/drone.glb', position: start, altitudeMode: ground, scale: SIZE, orientation: { heading: 0, tilt: 0, roll: 0 } });
-      else if (lib.Marker3DElement) real.mark = new lib.Marker3DElement({ position: start, altitudeMode: ground, extruded: true, label: 'DRONE' });
-      if (real.mark) { real.model = !!lib.Model3DElement; real.map.append(real.mark); }
+      const at = { lat: place.lat0, lng: place.lon0, altitude: 1 };
+      const model = src => new lib.Model3DElement({ src: (window.MODELS || '') + src, position: at, altitudeMode: ground, scale: SIZE, orientation: { heading: 0, tilt: 0, roll: 0 } });
+      if (lib.Model3DElement) {
+        real.body = model('/models/drone_body.glb');
+        real.props = ROTORS.map(([x, y, turn]) => ({ x, y, turn, blade: model(`/models/prop_${turn > 0 ? 'ccw' : 'cw'}.glb`), blur: model('/models/prop_blur.glb') }));
+        real.parts = [real.body, ...real.props.map(r => r.blade)];
+        real.parts.forEach(m => real.map.append(m));
+      }
       requestAnimationFrame(glide);
     } catch (e) { $('g3dmsg').textContent = 'Google 3D view did not start: ' + e.message; }
   };
@@ -58,29 +75,59 @@ function startReal() {                                            // loads Googl
   s.onerror = () => { $('g3dmsg').textContent = 'Could not reach Google Maps.'; };
   document.head.append(s);
 }
-function glide() {                                                // the camera follows the drone smoothly between readings
+function place3d(el, lat, lon, alt, orientation) { el.position = { lat, lng: lon, altitude: alt }; el.orientation = orientation; }
+function showDrone(on, spinning) {                                // the drone itself is left out of its own camera's view
+  for (const m of real.parts) if ((m.parentNode === real.map) !== on) on ? real.map.append(m) : m.remove();
+  for (const r of real.props || []) if ((r.blur.parentNode === real.map) !== (on && spinning)) on && spinning ? real.map.append(r.blur) : r.blur.remove();
+}
+function glide() {                                                // the camera and the drone follow the readings smoothly
   requestAnimationFrame(glide);
-  if (!real.map || !real.want || view !== 'real') return;
+  if (!real.map || !real.want || !inReal()) return;
   const n = real.now || (real.now = { ...real.want }), w = real.want, f = 0.12;
   n.lat += (w.lat - n.lat) * f; n.lon += (w.lon - n.lon) * f; n.height += (w.height - n.height) * f;
   n.heading += (((w.heading - n.heading) % 360 + 540) % 360 - 180) * f;
   n.roll += ((w.roll || 0) - (n.roll || 0)) * f; n.pitch += ((w.pitch || 0) - (n.pitch || 0)) * f;
-  const at = { lat: n.lat, lng: n.lon, altitude: GROUND + Math.max(1, n.height) };
-  // Google's 3D city is built from aircraft photos: it looks real from the air and lumpy up close, so the camera films
-  // from behind and above like a chase drone, pulling back and looking further down as the drone climbs
-  real.map.center = at; real.map.heading = (n.heading + 360) % 360;
-  real.map.tilt = 66 - Math.min(14, Math.max(0, n.height) / 8); real.map.range = 55 + Math.max(0, n.height) * 1.2;
-  if (real.mark) {
-    real.mark.position = { lat: n.lat, lng: n.lon, altitude: Math.max(0, n.height) + 0.26 * SIZE };   // its legs hang 0.26 m below the body
-    const deg = a => ((a % 360) + 360) % 360;                         // Google takes every angle as 0–360
-    if (real.model) real.mark.orientation = { heading: deg(n.heading), tilt: deg(n.pitch || 0), roll: deg(n.roll || 0) };
+  // with the drone in view, camera and models change together 15 times a second: changed any faster (tested: 30 a second),
+  // Google's map never finishes drawing the models and the drone vanishes. The drone's own camera has no models, so it runs every frame.
+  const now = performance.now();
+  if (chase && now - (real.moved || 0) < 66) return;
+  real.moved = now;
+  const h = Math.max(0, n.height), psi = n.heading * Math.PI / 180, mLat = 1 / 111320, mLon = mLat / Math.cos(n.lat * Math.PI / 180);
+  if (chase) {
+    // Google's city is built from aircraft photos: it looks real from the air and lumpy up close, so the camera films
+    // from behind and above like a chase drone, pulling back and looking further down as the drone climbs
+    real.map.center = { lat: n.lat, lng: n.lon, altitude: GROUND + Math.max(1, h) };
+    real.map.heading = deg(n.heading);
+    real.map.tilt = 68 - Math.min(14, h / 8); real.map.range = 35 + h * 1.0;
+  } else {
+    // the drone's own camera: fixed to the body, looking straight ahead (it dips when the nose dips), held level like a gimbal
+    const look = Math.max(20, Math.min(90, 90 + n.pitch)) * Math.PI / 180, r = 120;
+    const eye = GROUND + h + 0.25;
+    real.map.center = { lat: n.lat + Math.cos(psi) * r * Math.sin(look) * mLat, lng: n.lon + Math.sin(psi) * r * Math.sin(look) * mLon, altitude: eye - r * Math.cos(look) };
+    real.map.heading = deg(n.heading); real.map.tilt = look * 180 / Math.PI; real.map.range = r;
+  }
+  // propellers spin while the motors run, faster with more throttle; at speed they show as a blurred disc, as on camera
+  const running = !!w.armed, rate = running ? 0.6 + 1.2 * Math.min(1, (w.throttle || 0) / 100) : 0;   // turns of the blade per model update
+  showDrone(chase, running);
+  if (!real.body) return;
+  real.spin = (real.spin + rate * 47) % 360;
+  const body = h + LEGS * SIZE, pr = (n.pitch || 0) * Math.PI / 180, rr = (n.roll || 0) * Math.PI / 180;
+  const tilt = { heading: deg(n.heading), tilt: deg(n.pitch || 0), roll: deg(n.roll || 0) };
+  place3d(real.body, n.lat, n.lon, body, tilt);
+  for (const p of real.props) {
+    const x = p.x * SIZE, y = p.y * SIZE;                         // body frame: forward, left
+    const east = x * Math.sin(psi) - y * Math.cos(psi), north = x * Math.cos(psi) + y * Math.sin(psi);
+    const up = SHAFT * SIZE + x * Math.sin(pr) + y * Math.sin(rr);
+    const spun = { ...tilt, heading: deg(n.heading + p.turn * real.spin) };
+    place3d(p.blade, n.lat + north * mLat, n.lon + east * mLon, body + up, spun);
+    place3d(p.blur, n.lat + north * mLat, n.lon + east * mLon, body + up, tilt);
   }
   if (!real.shown) { real.shown = true; $('g3dmsg').textContent = ''; }
 }
 show();
-const backdrop = () => { if (view !== 'real') $('back').style.backgroundImage = `url(${CAM}${chase ? 'chase' : 'video'}.jpg?${Date.now()})`; };
+const backdrop = () => { if (!inReal()) $('back').style.backgroundImage = `url(${CAM}${chase ? 'chase' : 'video'}.jpg?${Date.now()})`; };
 backdrop(); setInterval(backdrop, 8000);
-$('view').onerror = () => { if (view !== 'real') setTimeout(show, 2000); };
+$('view').onerror = () => { if (!inReal()) setTimeout(show, 2000); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) show(); });
 
 // ---- commands and steering
@@ -262,7 +309,7 @@ $('snd').onclick = () => sound.toggle();
 
 function update(t) {
   sound.follow(t);
-  if (t && t.lat) real.want = { lat: t.lat, lon: t.lon, height: t.height, heading: t.heading, roll: t.roll, pitch: t.pitch };
+  if (t && t.lat) real.want = { lat: t.lat, lon: t.lon, height: t.height, heading: t.heading, roll: t.roll, pitch: t.pitch, armed: t.armed, throttle: t.throttle };
   if (!t) { $('amber').textContent = 'WAITING FOR DRONE'; return; }
   const tilt = Math.hypot(t.roll, t.pitch);
   $('amber').textContent = `${t.mode} • ${t.height.toFixed(1)} M`;

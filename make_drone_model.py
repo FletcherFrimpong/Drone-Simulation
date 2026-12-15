@@ -1,7 +1,13 @@
-"""Builds maps/drone.glb, the X500 drawn in Google's "Real city" view, from the same mesh files Gazebo uses.
+"""Builds the X500 drawn in Google's "Real city" view, from the same mesh files Gazebo uses.
 
-The parts are placed exactly as PX4's model.sdf places them, then the whole drone is turned from Gazebo's
-z-up, x-forward frame into glTF's y-up frame, with its nose along -z (glTF "forward").
+    maps/drone_body.glb   frame, legs and motors (everything that doesn't spin)
+    maps/prop_ccw.glb     one propeller, centred on its motor shaft (rotors 0 and 1 turn counter-clockwise)
+    maps/prop_cw.glb      the same for rotors 2 and 3
+    maps/prop_blur.glb    a see-through disc: how a spinning propeller looks on camera
+
+The page draws the body and spins the four propellers itself, since Google's map can't play glTF animations.
+Parts are placed exactly as PX4's model.sdf places them, then turned from Gazebo's z-up, x-forward frame into
+glTF's y-up frame. Materials are plain glTF PBR (colour, metal, roughness), the only kind Google's map supports.
 
     .venv/bin/python make_drone_model.py
 """
@@ -11,11 +17,18 @@ from pathlib import Path
 import numpy as np
 import trimesh
 from trimesh.transformations import euler_matrix, translation_matrix
+from trimesh.visual.material import PBRMaterial
 
 HERE = Path(__file__).parent
 MODEL = HERE / "PX4-Autopilot/Tools/simulation/gz/models/x500_base"
-OUT = HERE / "maps/drone.glb"
-FRAME, MOTOR, PROP = [70, 74, 82, 255], [255, 140, 30, 255], [235, 238, 242, 255]
+OUT = HERE / "maps"
+# Gazebo: x forward, y left, z up  ->  glTF: -z forward, x right, y up
+TO_GLTF = np.array([[0, -1, 0, 0], [0, 0, 1, 0], [-1, 0, 0, 0], [0, 0, 0, 1]], dtype=float)
+
+CARBON = PBRMaterial(name="carbon", baseColorFactor=[0.13, 0.135, 0.15, 1], metallicFactor=0.1, roughnessFactor=0.4)
+MOTOR = PBRMaterial(name="anodised", baseColorFactor=[0.72, 0.74, 0.78, 1], metallicFactor=0.3, roughnessFactor=0.35)   # less metal: Google's map has no sky reflection, so full metal draws black
+PROP = PBRMaterial(name="prop", baseColorFactor=[0.1, 0.1, 0.11, 1], metallicFactor=0.1, roughnessFactor=0.45)
+BLUR = PBRMaterial(name="blur", baseColorFactor=[0.12, 0.12, 0.13, 0.32], metallicFactor=0.0, roughnessFactor=0.6, alphaMode="BLEND", doubleSided=True)
 
 
 def pose(text):
@@ -23,38 +36,57 @@ def pose(text):
     return translation_matrix([x, y, z]) @ euler_matrix(roll, pitch, yaw, "sxyz")
 
 
+def painted(mesh, material, both_sides=False):
+    if both_sides:                                    # the frame's mesh faces both ways in places: draw both sides so none goes missing
+        mesh = trimesh.Trimesh(vertices=mesh.vertices, faces=np.vstack([mesh.faces, mesh.faces[:, ::-1]]), process=False)
+    mesh.visual = trimesh.visual.TextureVisuals(material=material)
+    return mesh
+
+
 def part(uri, scale):
     loaded = trimesh.load(MODEL / "meshes" / Path(uri).name, force="mesh")
     loaded.apply_scale(scale)
-    if len(loaded.faces) > 40000:                     # the frame is 179k triangles: far more than a map marker needs
+    if len(loaded.faces) > 40000:                     # the frame is 179k triangles: far more than a map model needs
         loaded.merge_vertices()                       # joined up first, or the simplifier crushes the thin carbon plates to nothing
         loaded = loaded.simplify_quadric_decimation(face_count=30000)
-    colour = PROP if uri.endswith(".stl") else MOTOR if "5010" in uri else FRAME
-    loaded.visual = trimesh.visual.ColorVisuals(loaded, face_colors=colour)
-    if colour is FRAME:                               # the frame's mesh faces both ways in places: draw both sides so none goes missing
-        loaded = trimesh.Trimesh(vertices=loaded.vertices, faces=np.vstack([loaded.faces, loaded.faces[:, ::-1]]), process=False)
-        loaded.visual = trimesh.visual.ColorVisuals(loaded, face_colors=colour)
-    return loaded
+    if uri.endswith(".stl"):
+        return painted(loaded, PROP)
+    return painted(loaded, MOTOR if "5010" in uri else CARBON, both_sides="5010" not in uri)
+
+
+def save(scene, name):
+    scene.apply_transform(TO_GLTF)
+    (OUT / name).write_bytes(scene.export(file_type="glb", include_normals=True))
+    print(f"maps/{name}: {len(scene.geometry)} parts, {(OUT / name).stat().st_size // 1024} kB")
 
 
 def main():
     sdf = ET.parse(MODEL / "model.sdf").getroot().find("model")
-    scene = trimesh.Scene()
+    body, props, rotors = trimesh.Scene(), {}, []
     for link in sdf.findall("link"):
         at_link = pose(link.findtext("pose"))
         for visual in link.findall("visual"):
             mesh = visual.find("geometry/mesh")
             if mesh is None:
                 continue
-            scale = [float(v) for v in (mesh.findtext("scale") or "1 1 1").split()]
-            piece = part(mesh.findtext("uri"), scale)
-            scene.add_geometry(piece, transform=at_link @ pose(visual.findtext("pose")))
-    # Gazebo: x forward, y left, z up  ->  glTF: -z forward, x right, y up
-    to_gltf = np.array([[0, -1, 0, 0], [0, 0, 1, 0], [-1, 0, 0, 0], [0, 0, 0, 1]], dtype=float)
-    scene.apply_transform(to_gltf)
-    OUT.write_bytes(scene.export(file_type="glb"))
-    lo, hi = scene.bounds
-    print(f"{OUT.relative_to(HERE)}: {len(scene.geometry)} parts, {OUT.stat().st_size // 1024} kB, size {np.round(hi - lo, 2)} m")
+            uri = mesh.findtext("uri")
+            piece = part(uri, [float(v) for v in (mesh.findtext("scale") or "1 1 1").split()])
+            if uri.endswith(".stl"):                  # a propeller: kept apart, placed relative to its own shaft
+                props.setdefault(Path(uri).stem.split("_")[-1], (piece, pose(visual.findtext("pose"))))
+                rotors.append((link.get("name"), at_link[:3, 3].round(3).tolist(), Path(uri).stem.split("_")[-1]))
+            else:
+                body.add_geometry(piece, transform=at_link @ pose(visual.findtext("pose")))
+    save(body, "drone_body.glb")
+    radius = 0
+    for turn, (piece, on_shaft) in props.items():
+        scene = trimesh.Scene()
+        scene.add_geometry(piece, transform=on_shaft)
+        radius = max(radius, float(np.linalg.norm(scene.bounds[:, :2], axis=1).max()))
+        save(scene, f"prop_{turn}.glb")
+    disc = trimesh.creation.cylinder(radius=radius, height=0.002, sections=48)
+    disc.apply_translation([0, 0, -0.016])           # level with the blades
+    save(trimesh.Scene(painted(disc, BLUR)), "prop_blur.glb")
+    print("rotors (link, position in body frame, turn):", rotors)
 
 
 if __name__ == "__main__":
