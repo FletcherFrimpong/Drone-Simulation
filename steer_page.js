@@ -72,7 +72,8 @@ function glide() {                                                // the camera 
   real.map.tilt = 66 - Math.min(14, Math.max(0, n.height) / 8); real.map.range = 55 + Math.max(0, n.height) * 1.2;
   if (real.mark) {
     real.mark.position = { lat: n.lat, lng: n.lon, altitude: Math.max(0, n.height) + 0.26 * SIZE };   // its legs hang 0.26 m below the body
-    if (real.model) real.mark.orientation = { heading: (n.heading + 360) % 360, tilt: n.pitch || 0, roll: n.roll || 0 };
+    const deg = a => ((a % 360) + 360) % 360;                         // Google takes every angle as 0–360
+    if (real.model) real.mark.orientation = { heading: deg(n.heading), tilt: deg(n.pitch || 0), roll: deg(n.roll || 0) };
   }
   if (!real.shown) { real.shown = true; $('g3dmsg').textContent = ''; }
 }
