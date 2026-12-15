@@ -43,6 +43,8 @@ import geo
 from battery import Battery
 
 HERE_MAP = geo.centre_of("aberdeen")     # latitude and longitude to metres from the world's centre
+FENCE = 680                              # the autopilot's own fence (m from the centre), behind the soft stop at 640 m
+FENCE_CORNERS = [HERE_MAP.latlon(e * FENCE, n * FENCE) for e, n in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
 BIN = Path(__file__).parent / "PX4-Autopilot/build/px4_sitl_default/bin"
 PORT = 8091
 
@@ -101,8 +103,14 @@ def pilot():
     """Talks to the autopilot as a ground station: sends the sticks, reads back where the drone is."""
     link = mavutil.mavlink_connection("udpout:127.0.0.1:18570", source_system=255)
     seen, last_beat, last_pack = {}, 0.0, 0.0
+    fence = {"sent": 0.0, "done": False}
     while True:
         now = time.time()
+        # the autopilot's own fence, the backstop behind keep_inside: a square inside the Gazebo ground, sent with
+        # MAVLink's mission protocol (fence items); on a breach the autopilot holds (GF_ACTION=2, set at start-up)
+        if state["link"] and not fence["done"] and now - fence["sent"] > 5:
+            link.mav.mission_count_send(1, 1, len(FENCE_CORNERS), mavutil.mavlink.MAV_MISSION_TYPE_FENCE)
+            fence["sent"] = now
         if state.get("ours") is None and state["link"]:   # is the simulator's own battery off, so this program must be the battery?
             shown = re.search(r"SIM_BAT_DRAIN \[[^\]]*\] : (\S+)", px4("param", "show", "SIM_BAT_DRAIN"))
             state["ours"] = bool(shown) and float(shown.group(1)) == 0
@@ -137,6 +145,15 @@ def pilot():
             if m is None:
                 break
             seen[m.get_type()] = m
+            if m.get_type() in ("MISSION_REQUEST_INT", "MISSION_REQUEST") and m.mission_type == mavutil.mavlink.MAV_MISSION_TYPE_FENCE:
+                lat, lon = FENCE_CORNERS[m.seq]
+                link.mav.mission_item_int_send(1, 1, m.seq, mavutil.mavlink.MAV_FRAME_GLOBAL,
+                                               mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION, 0, 1,
+                                               len(FENCE_CORNERS), 0, 0, 0, int(lat * 1e7), int(lon * 1e7), 0,
+                                               mission_type=mavutil.mavlink.MAV_MISSION_TYPE_FENCE)
+            elif m.get_type() == "MISSION_ACK" and m.mission_type == mavutil.mavlink.MAV_MISSION_TYPE_FENCE:
+                fence["done"] = m.type == mavutil.mavlink.MAV_MISSION_ACCEPTED
+                print(f"  map fence {'set' if fence['done'] else f'refused ({m.type})'}: {FENCE} m around the centre", flush=True)
             if m.get_type() == "HEARTBEAT":
                 state["beat"] = now
         if seen and now - state.get("beat", 0.0) > LINK_LOST:    # the simulator stopped: do not show old readings as live
@@ -249,13 +266,12 @@ def battery_guard():
             px4("commander", "disarm", "-f")
             continue
         if FORCED < pct <= CRITICAL and airborne and not state.get("returned"):
-            state["returned"] = True                  # once: the pilot may take over again, as on a real drone
-            print("  battery: critical, flying home", flush=True)
+            state["returned"] = True                  # the autopilot's battery failsafe flies home (BAT_CRIT_THR): this
+            print("  battery: critical, the autopilot flies home", flush=True)   # program only stops steering
             with order:
                 turn["n"] += 1
                 state["steering"] = False
                 state["last"] = "battery critical: flying home"
-                px4("commander", "mode", "auto:rtl")
         if pct <= FORCED and airborne:
             if not state.get("forced"):
                 borrow("MPC_LAND_RC_HELP", 1)         # during the landing the sticks may move it sideways
@@ -264,11 +280,7 @@ def battery_guard():
             if pct <= FAILING and not state.get("sinking"):
                 borrow("MPC_LAND_SPEED", 2.5)         # too weak to hover: comes down fast
                 state["sinking"] = True
-            if t.get("mode") != "LAND":               # the pilot took over, or the autopilot chose otherwise: land
-                with order:
-                    turn["n"] += 1
-                    state["steering"] = False
-                    px4("commander", "land")
+            # the landing itself is the autopilot's (BAT_EMERGEN_THR); this program only keeps UP from stopping it
 
 
 def take_control(started):

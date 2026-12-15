@@ -28,7 +28,7 @@ OUT = HERE / "maps"
 # Gazebo: x forward, y left, z up  ->  glTF: -z forward, x right, y up
 TO_GLTF = np.array([[0, -1, 0, 0], [0, 0, 1, 0], [-1, 0, 0, 0], [0, 0, 0, 1]], dtype=float)
 
-CARBON = PBRMaterial(name="carbon", baseColorFactor=[0.13, 0.135, 0.15, 1], metallicFactor=0.1, roughnessFactor=0.4)
+CARBON = PBRMaterial(name="carbon", baseColorFactor=[0.13, 0.135, 0.15, 1], metallicFactor=0.1, roughnessFactor=0.4, doubleSided=True)   # some frame faces point inwards: drawn from both sides
 MOTOR = PBRMaterial(name="anodised", baseColorFactor=[0.72, 0.74, 0.78, 1], metallicFactor=0.3, roughnessFactor=0.35)   # less metal: Google's map has no sky reflection, so full metal draws black
 PROP = PBRMaterial(name="prop", baseColorFactor=[0.1, 0.1, 0.11, 1], metallicFactor=0.1, roughnessFactor=0.45)
 SHADOW = PBRMaterial(name="shadow", baseColorFactor=[0, 0, 0, 0.45], metallicFactor=0.0, roughnessFactor=1.0, alphaMode="BLEND", doubleSided=True)
@@ -41,8 +41,8 @@ def pose(text):
 
 
 def painted(mesh, material, both_sides=False):
-    if both_sides:                                    # the frame's mesh faces both ways in places: draw both sides so none goes missing
-        mesh = trimesh.Trimesh(vertices=mesh.vertices, faces=np.vstack([mesh.faces, mesh.faces[:, ::-1]]), process=False)
+    # both_sides is kept for the callers; the frame's material is drawn from both sides by glTF's doubleSided setting
+    # instead of copying every face backwards, which doubled the triangles Google's map had to draw
     mesh.visual = trimesh.visual.TextureVisuals(material=material)
     return mesh
 
@@ -50,9 +50,12 @@ def painted(mesh, material, both_sides=False):
 def part(uri, scale):
     loaded = trimesh.load(MODEL / "meshes" / Path(uri).name, force="mesh")
     loaded.apply_scale(scale)
-    if len(loaded.faces) > 40000:                     # the frame is 179k triangles: far more than a map model needs
-        loaded.merge_vertices()                       # joined up first, or the simplifier crushes the thin carbon plates to nothing
-        loaded = loaded.simplify_quadric_decimation(face_count=30000)
+    # the frame alone is 179k triangles, far more than a map model needs: every part is simplified so the whole drone
+    # stays near 20k (joined up first, or the simplifier crushes the thin carbon plates to nothing)
+    if len(loaded.faces) > 1200:
+        loaded.merge_vertices()
+        target = 2000 if uri.endswith(".stl") else 8000 if len(loaded.faces) > 40000 else max(600, len(loaded.faces) // 6)   # .stl: a propeller
+        loaded = loaded.simplify_quadric_decimation(face_count=target)
     if uri.endswith(".stl"):
         return painted(loaded, PROP)
     return painted(loaded, MOTOR if "5010" in uri else CARBON, both_sides="5010" not in uri)
