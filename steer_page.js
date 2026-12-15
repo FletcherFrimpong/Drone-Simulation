@@ -98,7 +98,10 @@ function glide() {                                                // the camera 
   const ahead = v ? Math.min(0.5, (performance.now() - v.at) / 1000) : 0;
   const tLat = w.lat + (v ? v.lat * ahead : 0), tLon = w.lon + (v ? v.lon * ahead : 0), tH = w.height + (v ? v.h * ahead : 0);
   n.lat += (tLat - n.lat) * f; n.lon += (tLon - n.lon) * f; n.height += (tH - n.height) * f;
-  n.heading += (((w.heading - n.heading) % 360 + 540) % 360 - 180) * f;
+  // turning is predicted the same way, from the turn rate between readings: eased towards each reading alone, the view
+  // jumped on every reading and stood still in between, which showed as a fidget whenever the drone turned
+  const tHdg = w.heading + (v ? (v.turn || 0) * ahead : 0);
+  n.heading += (((tHdg - n.heading) % 360 + 540) % 360 - 180) * f;
   n.roll += ((w.roll || 0) - (n.roll || 0)) * f; n.pitch += ((w.pitch || 0) - (n.pitch || 0)) * f;
   // with the drone in view, camera and models change together 15 times a second: changed any faster (tested: 30 a second),
   // Google's map never finishes drawing the models and the drone vanishes. The drone's own camera has no models, so it runs every frame.
@@ -317,7 +320,8 @@ function update(t) {
   sound.follow(t);
   if (t && t.lat) {                                   // the speed between this reading and the last, for glide() to predict with
     const at = performance.now(), o = real.want, dt = o && real.vel ? (at - real.vel.at) / 1000 : 0;
-    real.vel = dt > 0.02 && dt < 2 ? { lat: (t.lat - o.lat) / dt, lon: (t.lon - o.lon) / dt, h: (t.height - o.height) / dt, at } : { lat: 0, lon: 0, h: 0, at };
+    real.vel = dt > 0.02 && dt < 2 ? { lat: (t.lat - o.lat) / dt, lon: (t.lon - o.lon) / dt, h: (t.height - o.height) / dt,
+      turn: (((t.heading - o.heading) % 360 + 540) % 360 - 180) / dt, at } : { lat: 0, lon: 0, h: 0, turn: 0, at };
   }
   if (t && t.lat) real.want = { lat: t.lat, lon: t.lon, height: t.height, heading: t.heading, roll: t.roll, pitch: t.pitch, armed: t.armed, throttle: t.throttle };
   if (!t) { $('amber').textContent = 'WAITING FOR DRONE'; return; }
@@ -371,4 +375,4 @@ function update(t) {
 let missed = 0;
 const live = ok => { $('badge').textContent = ok ? 'LIVE' : 'NO LINK'; $('badge').style.color = ok ? '' : '#ff6b5e'; };
 setInterval(() => fetch('/status').then(r => r.json()).then(j => { missed = 0; live(j.link); update(j.tel); if (!j.tel && j.text) $('amber').textContent = j.text.toUpperCase().slice(0, 40); })
-  .catch(() => { if (++missed > 4) { live(false); $('amber').textContent = 'STEERING PROGRAM NOT RUNNING'; } }), 250);
+  .catch(() => { if (++missed > 10) { live(false); $('amber').textContent = 'STEERING PROGRAM NOT RUNNING'; } }), 100);   // 10 a second, as the drone reports
