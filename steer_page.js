@@ -84,14 +84,21 @@ function put(el, name, value) {
 }
 function place3d(el, lat, lon, alt, orientation) { put(el, 'position', { lat, lng: lon, altitude: alt }); put(el, 'orientation', orientation); }
 function showDrone(on, spinning) {                                // the drone itself is left out of its own camera's view
-  for (const m of real.parts) if ((m.parentNode === real.map) !== on) on ? real.map.append(m) : m.remove();
+  // a real propeller turns about 100 times a second, so a camera only ever sees a blurred disc: blades drawn turning
+  // 15 times a second jump too far each step and seem to crawl or run backwards, so they show only with the motors off
+  const want = m => m === real.body || m === real.shadow ? on : on && !spinning;
+  for (const m of real.parts) if ((m.parentNode === real.map) !== want(m)) want(m) ? real.map.append(m) : m.remove();
   for (const r of real.props || []) if ((r.blur.parentNode === real.map) !== (on && spinning)) on && spinning ? real.map.append(r.blur) : r.blur.remove();
 }
 function glide() {                                                // the camera and the drone follow the readings smoothly
   requestAnimationFrame(glide);
   if (!real.map || !real.want || !inReal()) return;
-  const n = real.now || (real.now = { ...real.want }), w = real.want, f = 0.12;
-  n.lat += (w.lat - n.lat) * f; n.lon += (w.lon - n.lon) * f; n.height += (w.height - n.height) * f;
+  // readings arrive a few times a second: between them the drone is carried on at its last speed (for at most half a
+  // second), and the drawn drone closes on that predicted spot quickly, so it flies with the real one instead of trailing it
+  const n = real.now || (real.now = { ...real.want }), w = real.want, f = 0.35, v = real.vel;
+  const ahead = v ? Math.min(0.5, (performance.now() - v.at) / 1000) : 0;
+  const tLat = w.lat + (v ? v.lat * ahead : 0), tLon = w.lon + (v ? v.lon * ahead : 0), tH = w.height + (v ? v.h * ahead : 0);
+  n.lat += (tLat - n.lat) * f; n.lon += (tLon - n.lon) * f; n.height += (tH - n.height) * f;
   n.heading += (((w.heading - n.heading) % 360 + 540) % 360 - 180) * f;
   n.roll += ((w.roll || 0) - (n.roll || 0)) * f; n.pitch += ((w.pitch || 0) - (n.pitch || 0)) * f;
   // with the drone in view, camera and models change together 15 times a second: changed any faster (tested: 30 a second),
@@ -129,8 +136,9 @@ function glide() {                                                // the camera 
     const east = x * Math.sin(psi) - y * Math.cos(psi), north = x * Math.cos(psi) + y * Math.sin(psi);
     const up = SHAFT * SIZE + x * Math.sin(pr) + y * Math.sin(rr);
     const spun = { ...tilt, heading: deg(n.heading + p.turn * real.spin) };
-    place3d(p.blade, n.lat + north * mLat, n.lon + east * mLon, body + up, spun);
-    place3d(p.blur, n.lat + north * mLat, n.lon + east * mLon, body + up, tilt);
+    // only parts on the map are moved: Google's map throws on changes to a model it isn't showing
+    if (p.blade.parentNode === real.map) place3d(p.blade, n.lat + north * mLat, n.lon + east * mLon, body + up, spun);
+    if (p.blur.parentNode === real.map) place3d(p.blur, n.lat + north * mLat, n.lon + east * mLon, body + up, tilt);
   }
   if (!real.shown) { real.shown = true; $('g3dmsg').textContent = ''; }
 }
@@ -319,6 +327,10 @@ $('snd').onclick = () => sound.toggle();
 
 function update(t) {
   sound.follow(t);
+  if (t && t.lat) {                                   // the speed between this reading and the last, for glide() to predict with
+    const at = performance.now(), o = real.want, dt = o && real.vel ? (at - real.vel.at) / 1000 : 0;
+    real.vel = dt > 0.02 && dt < 2 ? { lat: (t.lat - o.lat) / dt, lon: (t.lon - o.lon) / dt, h: (t.height - o.height) / dt, at } : { lat: 0, lon: 0, h: 0, at };
+  }
   if (t && t.lat) real.want = { lat: t.lat, lon: t.lon, height: t.height, heading: t.heading, roll: t.roll, pitch: t.pitch, armed: t.armed, throttle: t.throttle };
   if (!t) { $('amber').textContent = 'WAITING FOR DRONE'; return; }
   const tilt = Math.hypot(t.roll, t.pitch);
