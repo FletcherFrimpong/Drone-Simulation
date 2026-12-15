@@ -44,8 +44,7 @@ $('treal').style.display = window.GKEY ? '' : 'none';
 
 const GROUND = 10;      // Google's camera aims at heights above sea level; the beach front is about 10 m up
 const SIZE = 8;         // how many times life size the X500 is drawn, so it can be seen from a filming distance
-const ROTORS = [[0.174, -0.174, 1], [-0.174, 0.174, 1], [0.174, 0.174, -1], [-0.174, -0.174, -1]];   // forward, left (m), and turn (1 = counter-clockwise), from PX4's model.sdf
-const LEGS = 0.228, SHAFT = 0.06;                                 // the legs hang 0.228 m below the body; propellers sit 0.06 m above it
+const LEGS = 0.228;                                               // the legs hang 0.228 m below the body
 const deg = a => ((a % 360) + 360) % 360;                         // Google takes every angle as 0–360
 function startReal() {                                            // loads Google's photo-real 3D map once
   if (real.started) return;
@@ -55,17 +54,16 @@ function startReal() {                                            // loads Googl
       const lib = await google.maps.importLibrary('maps3d');
       real.map = new lib.Map3DElement({ center: { lat: place.lat0, lng: place.lon0, altitude: 30 }, range: 60, tilt: 68, heading: 0, mode: lib.MapMode ? lib.MapMode.SATELLITE : 'SATELLITE', defaultUIHidden: true });
       $('g3d').append(real.map);
-      // our own X500, built from Gazebo's meshes by make_drone_model.py: the body, plus four propellers that this page
-      // spins itself (Google's map can't play glTF animations), each with a see-through disc shown while it's spinning fast
+      // our own X500, built from Gazebo's meshes by make_drone_model.py, as one model each way: parked (blades still)
+      // and flying (propellers as blurred discs, which is all a camera sees of a propeller turning 100 times a second)
       const ground = lib.AltitudeMode ? lib.AltitudeMode.RELATIVE_TO_GROUND : 'RELATIVE_TO_GROUND';
       const at = { lat: place.lat0, lng: place.lon0, altitude: 1 };
       const model = src => new lib.Model3DElement({ src: (window.MODELS || '') + src, position: at, altitudeMode: ground, scale: SIZE, orientation: { heading: 0, tilt: 0, roll: 0 } });
       if (lib.Model3DElement) {
-        real.body = model('/models/drone_body.glb');
-        real.props = ROTORS.map(([x, y, turn]) => ({ x, y, turn, blade: model(`/models/prop_${turn > 0 ? 'ccw' : 'cw'}.glb`), blur: model('/models/prop_blur.glb') }));
+        real.parked = model('/models/drone_parked.glb');
+        real.flying = model('/models/drone_flying.glb');
         real.shadow = new lib.Model3DElement({ src: (window.MODELS || '') + '/models/shadow.glb', position: at, altitudeMode: ground, scale: SIZE });
-        real.parts = [real.body, real.shadow, ...real.props.map(r => r.blade)];
-        real.parts.forEach(m => real.map.append(m));
+        [real.parked, real.shadow].forEach(m => real.map.append(m));
       }
       requestAnimationFrame(glide);
     } catch (e) { $('g3dmsg').textContent = 'Google 3D view did not start: ' + e.message; }
@@ -84,12 +82,13 @@ function put(el, name, value) {
 }
 function place3d(el, lat, lon, alt, orientation) { put(el, 'position', { lat, lng: lon, altitude: alt }); put(el, 'orientation', orientation); }
 function showDrone(on, spinning) {                                // the drone itself is left out of its own camera's view
-  // a real propeller turns about 100 times a second, so a camera only ever sees a blurred disc: blades drawn turning
-  // 15 times a second jump too far each step and seem to crawl or run backwards, so they show only with the motors off
-  const want = m => m === real.body || m === real.shadow ? on : on && !spinning;
-  for (const m of real.parts) if ((m.parentNode === real.map) !== want(m)) want(m) ? real.map.append(m) : m.remove();
-  for (const r of real.props || []) if ((r.blur.parentNode === real.map) !== (on && spinning)) on && spinning ? real.map.append(r.blur) : r.blur.remove();
+  const shown = { parked: on && !spinning, flying: on && spinning, shadow: on };
+  for (const k in shown) if ((real[k].parentNode === real.map) !== shown[k]) shown[k] ? real.map.append(real[k]) : real[k].remove();
 }
+// how often the camera and drone move, in ms. When the drone was nine separate models, Google's map stopped drawing it
+// above 15 steps a second; as one model it holds at every screen frame (tested at 15, 30 and 60 a second), so the city
+// glides under the drone instead of jumping half a metre a step. ?step=66 in the address tries another rate
+const STEP = +(new URLSearchParams(location.search).get('step') || 16);
 function glide() {                                                // the camera and the drone follow the readings smoothly
   requestAnimationFrame(glide);
   if (!real.map || !real.want || !inReal()) return;
@@ -104,7 +103,7 @@ function glide() {                                                // the camera 
   // with the drone in view, camera and models change together 15 times a second: changed any faster (tested: 30 a second),
   // Google's map never finishes drawing the models and the drone vanishes. The drone's own camera has no models, so it runs every frame.
   const now = performance.now();
-  if (chase && now - (real.moved || 0) < 66) return;
+  if (chase && now - (real.moved || 0) < STEP - 4) return;
   real.moved = now;
   const h = Math.max(0, n.height), psi = n.heading * Math.PI / 180, mLat = 1 / 111320, mLon = mLat / Math.cos(n.lat * Math.PI / 180);
   if (chase) {
@@ -120,26 +119,15 @@ function glide() {                                                // the camera 
     real.map.center = { lat: n.lat + Math.cos(psi) * r * Math.sin(look) * mLat, lng: n.lon + Math.sin(psi) * r * Math.sin(look) * mLon, altitude: eye - r * Math.cos(look) };
     real.map.heading = deg(n.heading); real.map.tilt = look * 180 / Math.PI; real.map.range = r;
   }
-  // propellers spin while the motors run, faster with more throttle; at speed they show as a blurred disc, as on camera
-  const running = !!w.armed, rate = running ? 0.6 + 1.2 * Math.min(1, (w.throttle || 0) / 100) : 0;   // turns of the blade per model update
-  showDrone(chase, running);
-  if (!real.body) return;
-  real.spin = (real.spin + rate * 47) % 360;
+  showDrone(chase, !!w.armed);
+  if (!real.parked) return;
+  const drone = w.armed ? real.flying : real.parked;
   const body = h + LEGS * SIZE, pr = (n.pitch || 0) * Math.PI / 180, rr = (n.roll || 0) * Math.PI / 180;
   const tilt = { heading: deg(n.heading), tilt: deg(n.pitch || 0), roll: deg(n.roll || 0) };
-  place3d(real.body, n.lat, n.lon, body, tilt);
+  place3d(drone, n.lat, n.lon, body, tilt);
   // the shadow stays on the ground under the drone, shrinking as it climbs, gone by about 40 m
   put(real.shadow, 'position', { lat: n.lat, lng: n.lon, altitude: 0.15 });   // just above the ground, or Google's road surface hides half of it
   put(real.shadow, 'scale', Math.round(SIZE * Math.max(0.05, 1 - h / 40) * 4) / 4);
-  for (const p of real.props) {
-    const x = p.x * SIZE, y = p.y * SIZE;                         // body frame: forward, left
-    const east = x * Math.sin(psi) - y * Math.cos(psi), north = x * Math.cos(psi) + y * Math.sin(psi);
-    const up = SHAFT * SIZE + x * Math.sin(pr) + y * Math.sin(rr);
-    const spun = { ...tilt, heading: deg(n.heading + p.turn * real.spin) };
-    // only parts on the map are moved: Google's map throws on changes to a model it isn't showing
-    if (p.blade.parentNode === real.map) place3d(p.blade, n.lat + north * mLat, n.lon + east * mLon, body + up, spun);
-    if (p.blur.parentNode === real.map) place3d(p.blur, n.lat + north * mLat, n.lon + east * mLon, body + up, tilt);
-  }
   if (!real.shown) { real.shown = true; $('g3dmsg').textContent = ''; }
 }
 show();
@@ -335,9 +323,13 @@ function update(t) {
   if (!t) { $('amber').textContent = 'WAITING FOR DRONE'; return; }
   const tilt = Math.hypot(t.roll, t.pitch);
   $('amber').textContent = `${t.mode} • ${t.height.toFixed(1)} M`;
-  // battery warning: a pill at the bottom of the view with a battery that empties, the percentage and what is happening
+  // battery warning: a pill at the bottom of the view with a battery that empties, the percentage and what is happening;
+  // the edge-of-the-map warning uses the same pill with a map pin instead of the battery
   $('alarm').hidden = !t.alarm;
-  if (t.alarm) {
+  if (t.alarm && t.alarm.startsWith('EDGE')) {
+    $('alarm').className = '';
+    $('alarm').innerHTML = `<svg viewBox="0 0 24 24"><path d="M12 21s-6-5.5-6-11a6 6 0 0 1 12 0c0 5.5-6 11-6 11z"/><circle cx="12" cy="10" r="2"/></svg><b>${t.alarm}</b>`;
+  } else if (t.alarm) {
     const p = Math.max(0, t.battery || 0);
     $('alarm').className = /EMPTY|FAILING|DEAD|TOO LOW/.test(t.alarm) ? 'bad' : '';
     $('alarm').innerHTML = `<svg viewBox="0 0 24 24"><rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2"/>` +

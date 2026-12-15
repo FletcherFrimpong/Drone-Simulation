@@ -127,6 +127,8 @@ def pilot():
             # lost and flies home. So when nobody is steering, keep sending centred sticks.
             live = (state["steering"] or state.get("forced")) and now - sticks["at"] < 0.5
             f, r, u, t = (sticks[k] if live else 0.0 for k in ("forward", "right", "up", "turn"))
+            if state.get("tel"):
+                f, r = keep_inside(f, r, state["tel"])
             if state.get("forced"):
                 u = min(u, 0.0)                       # a forced landing can be steered and hurried, never stopped
             link.mav.manual_control_send(1, int(f * 1000), int(r * 1000), int(500 + u * 500), int(t * 1000), 0)
@@ -152,9 +154,12 @@ def pilot():
                 state["asked_home"] = now          # ask where home is (message 242) until the autopilot says
                 link.mav.command_long_send(1, 1, mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE, 0, 242, 0, 0, 0, 0, 0, 0)
             att, gps, sys_, home, hud = (seen.get(k) for k in ("ATTITUDE", "GPS_RAW_INT", "SYS_STATUS", "HOME_POSITION", "VFR_HUD"))
+            east, north = HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7)
+            ext = seen.get("EXTENDED_SYS_STATE")      # the autopilot's own judgement: on the ground, taking off, flying, landing
+            in_air = ext.landed_state in (2, 3, 4) if ext and ext.landed_state else p.relative_alt / 1000 > 0.3
             state["tel"] = {
                 "mode": NAMES.get(state["mode"], state["mode"]), "armed": bool(armed), "steering": state["steering"],
-                "east": HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7)[0], "north": HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7)[1],
+                "east": east, "north": north, "in_air": bool(armed) and in_air,
                 "lat": p.lat / 1e7, "lon": p.lon / 1e7, "height": p.relative_alt / 1000, "heading": p.hdg / 100,
                 "speed": math.hypot(p.vx, p.vy) / 100, "climb": -p.vz / 100,
                 "roll": math.degrees(att.roll) if att else 0.0, "pitch": math.degrees(att.pitch) if att else 0.0,
@@ -164,7 +169,7 @@ def pilot():
                 "battery_min": round(pack.minutes_left, 1) if state.get("ours") else None,      # flying time left at the recent rate
                 "battery_v": round(pack.volts, 2) if state.get("ours") else None,
                 "battery_a": round(pack.amps, 1) if state.get("ours") else None,
-                "alarm": alarm(bool(armed)),
+                "alarm": alarm(bool(armed), east, north),
                 "flight": now - state["armed_at"] if state.get("armed_at") else 0,
                 "home": [*HERE_MAP.metres(home.latitude / 1e7, home.longitude / 1e7)] if home else None,
             }
@@ -176,12 +181,28 @@ def pilot():
 
 
 LOW, CRITICAL, FORCED, FAILING = 15, 7, 5, 2       # battery percentages (see the top of this file)
+# The Gazebo ground is 1400 m square, centred on the world's centre; Google's real city carries on past it with no
+# visible edge, and a drone that comes down out there falls for ever. So the pilot is warned, then held inside.
+WORLD_EDGE, EDGE_STOP, EDGE_WARN = 700, 640, 600       # metres east or north of the centre
 
 
-def alarm(armed):
-    """The battery warning for the page, or None."""
+def keep_inside(forward, right, tel):
+    """The sticks with any push further out past EDGE_STOP taken away: along the edge and back in still work."""
+    psi = math.radians(tel.get("heading") or 0)
+    east = forward * math.sin(psi) + right * math.cos(psi)      # what the sticks ask for, as east and north
+    north = forward * math.cos(psi) - right * math.sin(psi)
+    if abs(tel.get("east", 0)) > EDGE_STOP and east * tel["east"] > 0:
+        east = 0.0
+    if abs(tel.get("north", 0)) > EDGE_STOP and north * tel["north"] > 0:
+        north = 0.0
+    return east * math.sin(psi) + north * math.cos(psi), east * math.cos(psi) - north * math.sin(psi)
+
+
+def alarm(armed, east=0.0, north=0.0):
+    """The battery warning for the page (it comes first), then the edge-of-the-map warning, or None."""
+    edge = "EDGE OF THE MAP · TURN BACK" if armed and max(abs(east), abs(north)) > EDGE_WARN else None
     if not state.get("ours"):
-        return None
+        return edge
     pct = pack.charge * 100
     if state.get("dead"):
         return "BATTERY DEAD · MOTORS STOPPED · FIT A FULL BATTERY"
@@ -195,7 +216,7 @@ def alarm(armed):
         return "BATTERY CRITICAL · FLYING HOME"
     if pct <= LOW:
         return f"LOW BATTERY · {pack.minutes_left:.0f} MIN LEFT · HEAD HOME"
-    return None
+    return edge
 
 
 def put_back(*names):
@@ -214,7 +235,9 @@ def battery_guard():
                 put_back("MPC_LAND_RC_HELP", "MPC_LAND_SPEED")
             state.update(forced=False, sinking=False, returned=False)
             continue
-        pct, airborne = pack.charge * 100, t.get("height", 0) > 0.3
+        # in the air by the autopilot's own judgement, not by height: over lower ground than the take-off spot the
+        # height goes below zero while still flying, and the battery stages must still happen there
+        pct, airborne = pack.charge * 100, t.get("in_air", t.get("height", 0) > 0.3)
         if pct <= 0 and airborne:                     # the pack is flat: the motors stop
             state["dead"] = True
             state["last"] = "battery: dead, motors stopped"
@@ -360,12 +383,13 @@ class Handler(BaseHTTPRequestHandler):
         self.reply("{}")
 
 
-atexit.register(give_back)
-signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))     # so a plain "kill" also puts the settings back
-threading.Thread(target=pilot, daemon=True).start()
-threading.Thread(target=battery_guard, daemon=True).start()
-print(f"Fly the drone at http://localhost:{PORT}", flush=True)
-try:
-    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
-except KeyboardInterrupt:
-    pass
+if __name__ == "__main__":                 # (the tests import this file without starting anything)
+    atexit.register(give_back)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))     # so a plain "kill" also puts the settings back
+    threading.Thread(target=pilot, daemon=True).start()
+    threading.Thread(target=battery_guard, daemon=True).start()
+    print(f"Fly the drone at http://localhost:{PORT}", flush=True)
+    try:
+        ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+    except KeyboardInterrupt:
+        pass

@@ -137,3 +137,18 @@ class BatteryLife(unittest.TestCase):
         before = b.charge
         b.update(False, None, now=302)
         self.assertLessEqual(b.charge, before)
+
+
+class KeepInside(unittest.TestCase):
+    """The edge guard takes away only the part of the sticks that pushes further out past the edge."""
+    def test(self):
+        import steer
+        out = dict(east=0.0, north=-(steer.EDGE_STOP + 5), heading=180.0)       # past the south edge, facing south
+        f, r = steer.keep_inside(1.0, 0.0, out)
+        self.assertAlmostEqual(f, 0.0); self.assertAlmostEqual(r, 0.0)            # forward (further south): stopped
+        f, r = steer.keep_inside(-1.0, 0.0, out)
+        self.assertAlmostEqual(f, -1.0); self.assertAlmostEqual(r, 0.0)           # back (north, inwards): allowed
+        f, r = steer.keep_inside(0.0, 1.0, out)
+        self.assertAlmostEqual(f, 0.0); self.assertAlmostEqual(r, 1.0)            # sideways along the edge: allowed
+        f, r = steer.keep_inside(1.0, 0.0, dict(east=0.0, north=0.0, heading=180.0))
+        self.assertAlmostEqual(f, 1.0)                                            # in the middle: untouched

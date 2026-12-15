@@ -5,6 +5,8 @@
     maps/prop_cw.glb      the same for rotors 2 and 3
     maps/prop_blur.glb    a see-through disc: how a spinning propeller looks on camera
     maps/shadow.glb       a soft shadow laid on the ground under the drone
+    maps/drone_parked.glb the whole drone in one model, blades still
+    maps/drone_flying.glb the whole drone in one model, propellers as blurred discs
 
 The page draws the body and spins the four propellers itself, since Google's map can't play glTF animations.
 Parts are placed exactly as PX4's model.sdf places them, then turned from Gazebo's z-up, x-forward frame into
@@ -64,7 +66,7 @@ def save(scene, name):
 
 def main():
     sdf = ET.parse(MODEL / "model.sdf").getroot().find("model")
-    body, props, rotors = trimesh.Scene(), {}, []
+    body, props, rotors, frame = trimesh.Scene(), {}, [], []
     for link in sdf.findall("link"):
         at_link = pose(link.findtext("pose"))
         for visual in link.findall("visual"):
@@ -76,8 +78,10 @@ def main():
             if uri.endswith(".stl"):                  # a propeller: kept apart, placed relative to its own shaft
                 props.setdefault(Path(uri).stem.split("_")[-1], (piece, pose(visual.findtext("pose"))))
                 rotors.append((link.get("name"), at_link[:3, 3].round(3).tolist(), Path(uri).stem.split("_")[-1]))
+                frame.append(("prop", Path(uri).stem.split("_")[-1], at_link))
             else:
                 body.add_geometry(piece, transform=at_link @ pose(visual.findtext("pose")))
+                frame.append(("body", piece, at_link @ pose(visual.findtext("pose"))))
     save(body, "drone_body.glb")
     radius = 0
     for turn, (piece, on_shaft) in props.items():
@@ -94,6 +98,20 @@ def main():
     for r, z in ((0.30, 0.0), (0.24, 0.001), (0.17, 0.002)):
         shadow.add_geometry(painted(trimesh.creation.cylinder(radius=r, height=0.0005, sections=48).apply_translation([0, 0, z]), SHADOW))
     save(shadow, "shadow.glb")
+    # the whole drone as one model, parked (blades still) and flying (blurred discs): the page then moves one model per
+    # step instead of nine, which lets Google's map keep drawing it at a faster, smoother step
+    discs = painted(disc, BLUR)
+    for name, spinning in (("drone_parked.glb", False), ("drone_flying.glb", True)):
+        whole = trimesh.Scene()
+        for kind, what, at in frame:
+            if kind == "body":
+                whole.add_geometry(what, transform=at)
+            elif spinning:
+                whole.add_geometry(discs, transform=at)
+            else:
+                piece, on_shaft = props[what]
+                whole.add_geometry(piece, transform=at @ on_shaft)
+        save(whole, name)
     print("rotors (link, position in body frame, turn):", rotors)
 
 
