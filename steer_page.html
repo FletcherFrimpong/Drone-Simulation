@@ -48,6 +48,7 @@ button,.tap{cursor:pointer;user-select:none;-webkit-user-select:none}
 #info .line{display:flex;justify-content:space-between;align-items:baseline;font-weight:600;font-size:12.5px;margin-top:22px}
 #info .line b{font-size:13px}#info .amber{color:#ffd45a}
 #info small{color:#77777d;font-size:9.5px;display:block;margin-top:4px}
+#newbat{display:inline-block;margin-top:8px;font:700 8.5px Inter,-apple-system,sans-serif;letter-spacing:.08em;color:#0b0b0c;background:#59d37a;border-radius:12px;padding:6px 12px;cursor:pointer}#newbat[hidden]{display:none}
 .track{height:2px;background:#3a3a3e;position:relative;margin-top:13px}
 .track:before{content:"";position:absolute;left:0;top:0;height:2px;background:#fff;width:var(--w)}
 .track:after{content:"";position:absolute;left:var(--w);top:-4px;width:10px;height:10px;border-radius:50%;background:#fff;margin-left:-5px}
@@ -133,7 +134,7 @@ button,.tap{cursor:pointer;user-select:none;-webkit-user-select:none}
 
  <div id="info" class="card"><h2>X500 Quadcopter</h2><p>Simulated · Aberdeen beach, live feed</p>
   <svg class="dr" viewBox="0 0 56 26"><path d="M4 6h14M38 6h14M11 6v5M45 6v5M11 11h34l-5 6H16zM22 17l-3 6M34 17l3 6" stroke-width="1.6"/></svg>
-  <div class="line">Battery status<b class="amber" id="bat">–</b></div><small id="motors">waiting for the drone</small>
+  <div class="line">Battery status<b class="amber" id="bat">–</b></div><small id="motors">waiting for the drone</small><span id="newbat" class="tap" hidden>FIT A FULL BATTERY</span>
   <div class="sigs"><div class="sig"><em>GPS</em><i id="gpsbar"></i></div><div class="sig"><em>BAT</em><i id="batbar"></i></div></div>
   <div id="stats"><div><small>SPEED</small><b id="spd">–</b><small>HEIGHT</small><b id="hgt">–</b><small>FLIGHT TIME</small><b id="ft" style="margin:0">–</b></div>
    <div><small>EAST</small><b id="east">–</b><small>NORTH</small><b id="north">–</b><small>FACING</small><b id="face" style="margin:0">–</b></div>

@@ -14,6 +14,9 @@ Keys:   up / down arrows  forward / back      left / right arrows  turn
 Controller (standard layout): left stick climb + turn, right stick forward + sideways.
 
 If the page is closed or stops sending for 2 seconds, the drone is told to hold its spot.
+
+When the simulator's own battery is off (run_gazebo_world.sh sets SIM_BAT_DRAIN=0), this program is the
+drone's battery: a realistic pack (battery.py) that drains with flight time and effort, reported to the autopilot.
 """
 import atexit
 import json
@@ -30,6 +33,7 @@ from pathlib import Path
 from pymavlink import mavutil
 
 import geo
+from battery import Battery
 
 HERE_MAP = geo.centre_of("aberdeen")     # latitude and longitude to metres from the world's centre
 BIN = Path(__file__).parent / "PX4-Autopilot/build/px4_sitl_default/bin"
@@ -40,7 +44,8 @@ sticks = {"forward": 0.0, "right": 0.0, "up": 0.0, "turn": 0.0, "at": 0.0}
 state = {"text": "waiting for the drone ...", "mode": "", "steering": False, "last": "", "link": False}
 order = threading.Lock()          # one mode change at a time, so an older "take control" cannot undo a newer Land
 turn = {"n": 0, "taking": False}  # n counts commands given; a take-over that started before the latest one gives way
-COMMANDS = ("takeoff", "land", "home", "hold")
+COMMANDS = ("takeoff", "land", "home", "hold", "battery")
+pack = Battery()                  # the drone's battery, when this program provides it (see the top of this file)
 HOSTS = (f"localhost:{PORT}", f"127.0.0.1:{PORT}")
 LINK_LOST = 3.0                   # seconds without a heartbeat before the readings are treated as stale
 
@@ -85,9 +90,21 @@ def give_back(*_):
 def pilot():
     """Talks to the autopilot as a ground station: sends the sticks, reads back where the drone is."""
     link = mavutil.mavlink_connection("udpout:127.0.0.1:18570", source_system=255)
-    seen, last_beat = {}, 0.0
+    seen, last_beat, last_pack = {}, 0.0, 0.0
     while True:
         now = time.time()
+        if state.get("ours") is None and state["link"]:   # is the simulator's own battery off, so this program must be the battery?
+            shown = re.search(r"SIM_BAT_DRAIN \[[^\]]*\] : (\S+)", px4("param", "show", "SIM_BAT_DRAIN"))
+            state["ours"] = bool(shown) and float(shown.group(1)) == 0
+            print("  battery: " + ("this program is the drone's battery (battery.py)" if state["ours"] else "the simulator's own battery"), flush=True)
+        if state.get("ours") and now - last_pack > 0.5:
+            t = state.get("tel") or {}
+            pack.update(t.get("armed", False), (t["throttle"] / 100) if t.get("throttle") is not None else None,
+                        steady=t.get("speed", 9) < 0.3 and abs(t.get("climb", 9)) < 0.2, now=now)
+            link.mav.srcSystem, link.mav.srcComponent = 1, 180    # speak as the drone's own battery (system 1, a battery component)
+            pack.send(link)
+            link.mav.srcSystem, link.mav.srcComponent = 255, 0
+            last_pack = now
         if now - last_beat > 1.0:
             link.mav.heartbeat_send(mavutil.mavlink.MAV_TYPE_GCS, mavutil.mavlink.MAV_AUTOPILOT_INVALID, 0, 0, 0)
             last_beat = now
@@ -110,7 +127,7 @@ def pilot():
                 state["beat"] = now
         if seen and now - state.get("beat", 0.0) > LINK_LOST:    # the simulator stopped: do not show old readings as live
             seen.clear()
-            state.update(tel=None, link=False, steering=False, text="no link to the drone (is the simulator running?)")
+            state.update(tel=None, link=False, steering=False, ours=None, text="no link to the drone (is the simulator running?)")
         if "HEARTBEAT" in seen and "GLOBAL_POSITION_INT" in seen:
             hb, p = seen["HEARTBEAT"], seen["GLOBAL_POSITION_INT"]
             state["mode"] = mavutil.mode_string_v10(hb)
@@ -132,6 +149,9 @@ def pilot():
                 "sats": gps.satellites_visible if gps else None,
                 "throttle": hud.throttle if hud else None,            # 0 to 100: how hard the motors are working (the page's sound follows it)
                 "battery": sys_.battery_remaining if sys_ and sys_.battery_remaining >= 0 else None,
+                "battery_min": round(pack.minutes_left, 1) if state.get("ours") else None,      # flying time left at the recent rate
+                "battery_v": round(pack.volts, 2) if state.get("ours") else None,
+                "battery_a": round(pack.amps, 1) if state.get("ours") else None,
                 "flight": now - state["armed_at"] if state.get("armed_at") else 0,
                 "home": [*HERE_MAP.metres(home.latitude / 1e7, home.longitude / 1e7)] if home else None,
             }
@@ -234,6 +254,11 @@ class Handler(BaseHTTPRequestHandler):
             if moving and not state["steering"] and not turn["taking"]:
                 turn["taking"] = True
                 threading.Thread(target=take_control, args=(turn["n"],), daemon=True).start()
+        elif self.path == "/cmd" and body["name"] == "battery":    # swap for a full pack: only on the ground with the motors off
+            if (state.get("tel") or {}).get("armed") or not state.get("ours"):
+                return self.send_error(409)
+            pack.swap()
+            state["last"] = "battery: fresh pack fitted"
         elif self.path == "/cmd":
             threading.Thread(target=command, args=(body["name"],), daemon=True).start()
         else:

@@ -110,3 +110,30 @@ class Building(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BatteryLife(unittest.TestCase):
+    """The pack drains with flight time and effort, as a 4S 5000 mAh X500 battery would."""
+
+    def minutes_to(self, percent, throttle):
+        from battery import Battery
+        b, t = Battery(now=0), 0.0
+        while b.charge * 100 > percent:
+            t += 1
+            b.update(True, throttle, now=t)
+        return t / 60
+
+    def test_hover_reaches_fly_home_level_in_about_18_minutes(self):
+        self.assertAlmostEqual(self.minutes_to(7, 0.74), 18, delta=1.5)
+
+    def test_hard_flying_drains_faster(self):
+        self.assertLess(self.minutes_to(50, 0.9), self.minutes_to(50, 0.74))
+
+    def test_no_refill_when_the_motors_stop(self):
+        from battery import Battery
+        b = Battery(now=0)
+        for t in range(1, 301):
+            b.update(True, 0.74, now=t)
+        before = b.charge
+        b.update(False, None, now=302)
+        self.assertLessEqual(b.charge, before)

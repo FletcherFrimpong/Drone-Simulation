@@ -81,6 +81,7 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { if (e.key === 'Meta' || e.key === 'Control') down.clear(); else down.delete(e.code); });   // macOS sends no key-up for a key let go while Cmd is held
 addEventListener('blur', () => down.clear());
 document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => post('/cmd', {name: b.dataset.c}));
+$('newbat').onclick = () => post('/cmd', {name: 'battery'});     // a full pack: only works on the ground
 // on-screen sticks, like a drone remote: drag the left one for height and turn, the right one to move; let go and it springs back
 const drag = {stL: {x: 0, y: 0}, stR: {x: 0, y: 0}};
 ['stL', 'stR'].forEach(id => {
@@ -253,7 +254,10 @@ function update(t) {
   $('hor').style.transform = `translateY(${(t.pitch * 2).toFixed(1)}px) rotate(${(-t.roll).toFixed(1)}deg)`;
   $('timer').textContent = $('ft').textContent = clock(t.flight);
   $('bat').textContent = t.battery == null ? '–' : `${t.battery}%`;
-  $('motors').textContent = t.armed ? (t.steering ? 'motors running · you are steering' : 'motors running') : 'motors off';
+  $('bat').style.color = t.battery == null ? '' : t.battery <= 7 ? '#ff5a4d' : t.battery <= 15 ? '#ff9f43' : t.battery <= 40 ? '#ffd45a' : '#59d37a';
+  const left = t.battery_min == null ? '' : ` · ${t.battery_v.toFixed(1)} V` + (t.armed ? ` · about ${Math.floor(t.battery_min)} min left` : '');
+  $('motors').textContent = (t.armed ? (t.steering ? 'motors running · you are steering' : 'motors running') : 'motors off') + left;
+  $('newbat').hidden = !(t.battery_min != null && !t.armed && t.battery < 100);
   $('gpsbar').style.setProperty('--w', pct(t.sats || 0, 12)); $('batbar').style.setProperty('--w', pct(t.battery || 0, 100));
   $('spd').textContent = `${t.speed.toFixed(1)} m/s`; $('hgt').textContent = `${t.height.toFixed(1)} m`;
   $('east').textContent = `${t.east.toFixed(0)} m`.replace('-', '−'); $('north').textContent = `${t.north.toFixed(0)} m`.replace('-', '−');
