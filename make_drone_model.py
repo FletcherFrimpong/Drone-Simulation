@@ -4,6 +4,7 @@
     maps/prop_ccw.glb     one propeller, centred on its motor shaft (rotors 0 and 1 turn counter-clockwise)
     maps/prop_cw.glb      the same for rotors 2 and 3
     maps/prop_blur.glb    a see-through disc: how a spinning propeller looks on camera
+    maps/shadow.glb       a soft shadow laid on the ground under the drone
 
 The page draws the body and spins the four propellers itself, since Google's map can't play glTF animations.
 Parts are placed exactly as PX4's model.sdf places them, then turned from Gazebo's z-up, x-forward frame into
@@ -28,6 +29,7 @@ TO_GLTF = np.array([[0, -1, 0, 0], [0, 0, 1, 0], [-1, 0, 0, 0], [0, 0, 0, 1]], d
 CARBON = PBRMaterial(name="carbon", baseColorFactor=[0.13, 0.135, 0.15, 1], metallicFactor=0.1, roughnessFactor=0.4)
 MOTOR = PBRMaterial(name="anodised", baseColorFactor=[0.72, 0.74, 0.78, 1], metallicFactor=0.3, roughnessFactor=0.35)   # less metal: Google's map has no sky reflection, so full metal draws black
 PROP = PBRMaterial(name="prop", baseColorFactor=[0.1, 0.1, 0.11, 1], metallicFactor=0.1, roughnessFactor=0.45)
+SHADOW = PBRMaterial(name="shadow", baseColorFactor=[0, 0, 0, 0.45], metallicFactor=0.0, roughnessFactor=1.0, alphaMode="BLEND", doubleSided=True)
 BLUR = PBRMaterial(name="blur", baseColorFactor=[0.12, 0.12, 0.13, 0.32], metallicFactor=0.0, roughnessFactor=0.6, alphaMode="BLEND", doubleSided=True)
 
 
@@ -86,6 +88,12 @@ def main():
     disc = trimesh.creation.cylinder(radius=radius, height=0.002, sections=48)
     disc.apply_translation([0, 0, -0.016])           # level with the blades
     save(trimesh.Scene(painted(disc, BLUR)), "prop_blur.glb")
+    # a soft shadow laid flat on the ground under the drone: Google's map draws no shadows for added models, and without
+    # one a drone sitting on the ground looks as if it's hovering. Three stacked discs make the edge fade out.
+    shadow = trimesh.Scene()
+    for r, z in ((0.30, 0.0), (0.24, 0.001), (0.17, 0.002)):
+        shadow.add_geometry(painted(trimesh.creation.cylinder(radius=r, height=0.0005, sections=48).apply_translation([0, 0, z]), SHADOW))
+    save(shadow, "shadow.glb")
     print("rotors (link, position in body frame, turn):", rotors)
 
 

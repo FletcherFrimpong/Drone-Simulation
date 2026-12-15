@@ -63,7 +63,8 @@ function startReal() {                                            // loads Googl
       if (lib.Model3DElement) {
         real.body = model('/models/drone_body.glb');
         real.props = ROTORS.map(([x, y, turn]) => ({ x, y, turn, blade: model(`/models/prop_${turn > 0 ? 'ccw' : 'cw'}.glb`), blur: model('/models/prop_blur.glb') }));
-        real.parts = [real.body, ...real.props.map(r => r.blade)];
+        real.shadow = new lib.Model3DElement({ src: (window.MODELS || '') + '/models/shadow.glb', position: at, altitudeMode: ground, scale: SIZE });
+        real.parts = [real.body, real.shadow, ...real.props.map(r => r.blade)];
         real.parts.forEach(m => real.map.append(m));
       }
       requestAnimationFrame(glide);
@@ -75,7 +76,13 @@ function startReal() {                                            // loads Googl
   s.onerror = () => { $('g3dmsg').textContent = 'Could not reach Google Maps.'; };
   document.head.append(s);
 }
-function place3d(el, lat, lon, alt, orientation) { el.position = { lat, lng: lon, altitude: alt }; el.orientation = orientation; }
+// Google's map redraws a model each time one of its settings changes, and gives up drawing models that change too often:
+// so a setting is only touched when it really differs (positions to about 2 cm, angles to a tenth of a degree)
+function put(el, name, value) {
+  const key = JSON.stringify(value, (k, v) => typeof v === 'number' ? Math.round(v * (k === 'lat' || k === 'lng' ? 5e6 : 10)) : v);
+  if (el['_' + name] !== key) { el['_' + name] = key; el[name] = value; }
+}
+function place3d(el, lat, lon, alt, orientation) { put(el, 'position', { lat, lng: lon, altitude: alt }); put(el, 'orientation', orientation); }
 function showDrone(on, spinning) {                                // the drone itself is left out of its own camera's view
   for (const m of real.parts) if ((m.parentNode === real.map) !== on) on ? real.map.append(m) : m.remove();
   for (const r of real.props || []) if ((r.blur.parentNode === real.map) !== (on && spinning)) on && spinning ? real.map.append(r.blur) : r.blur.remove();
@@ -114,6 +121,9 @@ function glide() {                                                // the camera 
   const body = h + LEGS * SIZE, pr = (n.pitch || 0) * Math.PI / 180, rr = (n.roll || 0) * Math.PI / 180;
   const tilt = { heading: deg(n.heading), tilt: deg(n.pitch || 0), roll: deg(n.roll || 0) };
   place3d(real.body, n.lat, n.lon, body, tilt);
+  // the shadow stays on the ground under the drone, shrinking as it climbs, gone by about 40 m
+  put(real.shadow, 'position', { lat: n.lat, lng: n.lon, altitude: 0.15 });   // just above the ground, or Google's road surface hides half of it
+  put(real.shadow, 'scale', Math.round(SIZE * Math.max(0.05, 1 - h / 40) * 4) / 4);
   for (const p of real.props) {
     const x = p.x * SIZE, y = p.y * SIZE;                         // body frame: forward, left
     const east = x * Math.sin(psi) - y * Math.cos(psi), north = x * Math.cos(psi) + y * Math.sin(psi);
