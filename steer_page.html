@@ -38,10 +38,12 @@ button,.tap{cursor:pointer;user-select:none;-webkit-user-select:none}
 #hor:after{content:"";position:absolute;left:36px;top:-6px;width:10px;height:10px;border-radius:50%;border:2.5px solid #fff;background:rgba(0,0,0,.2)}
 #focus{position:absolute;left:66%;top:44%;width:44px;height:44px;border:1.5px solid #f2d64b}
 #topr{position:absolute;right:14px;top:14px;display:flex;gap:8px}
-#alarm{position:absolute;left:50%;bottom:18px;transform:translateX(-30%);background:#ffb02e;color:#1a1200;font:800 11px Inter,-apple-system,sans-serif;letter-spacing:.08em;padding:9px 16px;border-radius:10px;white-space:nowrap;box-shadow:0 4px 18px rgba(0,0,0,.5)}
-#alarm.bad{background:#ff3b30;color:#fff;animation:blink 1s steps(2) infinite}
+#alarm{position:absolute;left:calc(19% + 81% / 2);bottom:18px;transform:translateX(-50%);z-index:5;display:flex;align-items:center;gap:10px;padding:9px 16px 9px 12px;border-radius:12px;background:#ffb02e;color:#1a1200;box-shadow:0 6px 20px rgba(0,0,0,.45);font-family:Inter,-apple-system,sans-serif;pointer-events:none}
+#alarm.bad{background:#ff3b30;color:#fff}
 #alarm[hidden]{display:none}
-@keyframes blink{50%{opacity:.55}}
+#alarm b{font-weight:800;font-size:11px;letter-spacing:.08em;white-space:nowrap}
+#alarm .pc{font-weight:800;font-size:16px}
+#alarm svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 #topr div{background:#111;border-radius:8px;height:32px;padding:0 13px;display:flex;align-items:center;gap:8px;font-weight:600;font-size:11px}
 #topr u{width:8px;height:8px;border-radius:50%;background:#ff4136}
 #topr s{width:3px;height:11px;background:#ff4136;box-shadow:6px 0 #ff4136;margin-right:6px}

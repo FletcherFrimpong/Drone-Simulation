@@ -250,8 +250,15 @@ function update(t) {
   if (!t) { $('amber').textContent = 'WAITING FOR DRONE'; return; }
   const tilt = Math.hypot(t.roll, t.pitch);
   $('amber').textContent = `${t.mode} • ${t.height.toFixed(1)} M`;
-  $('alarm').textContent = t.alarm || ''; $('alarm').hidden = !t.alarm;
-  $('alarm').className = t.alarm && /EMPTY|FAILING|DEAD|TOO LOW/.test(t.alarm) ? 'bad' : '';
+  // battery warning: a pill at the bottom of the view with a battery that empties, the percentage and what is happening
+  $('alarm').hidden = !t.alarm;
+  if (t.alarm) {
+    const p = Math.max(0, t.battery || 0);
+    $('alarm').className = /EMPTY|FAILING|DEAD|TOO LOW/.test(t.alarm) ? 'bad' : '';
+    $('alarm').innerHTML = `<svg viewBox="0 0 24 24"><rect x="2" y="7" width="17" height="10" rx="2"/><path d="M22 11v2"/>` +
+      `<rect x="4" y="9" width="${Math.max(1, 13 * p / 100).toFixed(1)}" height="6" rx="1" fill="currentColor" stroke="none"/></svg>` +
+      `<span class="pc">${p}%</span><b>${t.alarm}</b>`;
+  }
   $('lvl').style.setProperty('--w', pct(tilt, 30)); $('tilt').textContent = `${tilt.toFixed(0)}°`;
   $('hor').style.transform = `translateY(${(t.pitch * 2).toFixed(1)}px) rotate(${(-t.roll).toFixed(1)}deg)`;
   $('timer').textContent = $('ft').textContent = clock(t.flight);
