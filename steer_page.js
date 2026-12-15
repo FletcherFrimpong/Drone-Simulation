@@ -343,7 +343,12 @@ function update(t) {
   $('bat').style.color = t.battery == null ? '' : t.battery <= 7 ? '#ff5a4d' : t.battery <= 15 ? '#ff9f43' : t.battery <= 40 ? '#ffd45a' : '#59d37a';
   const left = t.battery_min == null ? '' : ` · ${t.battery_v.toFixed(1)} V` + (t.armed ? ` · about ${Math.floor(t.battery_min)} min left` : '');
   $('motors').textContent = (t.armed ? (t.steering ? 'motors running · you are steering' : 'motors running') : 'motors off') + left;
+  // on the ground with a part-used pack it can be swapped: a quiet choice while there is plenty left, and a green
+  // prompt only once it's low (15% or less; at 7% or less take-off is refused until a full one is fitted)
   $('newbat').hidden = !(t.battery_min != null && !t.armed && t.battery < 100);
+  const low = t.battery <= 15;
+  $('newbat').classList.toggle('quiet', !low);
+  $('newbat').textContent = low ? 'FIT A FULL BATTERY' : 'SWAP BATTERY';
   $('gpsbar').style.setProperty('--w', pct(t.sats || 0, 12)); $('batbar').style.setProperty('--w', pct(t.battery || 0, 100));
   $('spd').textContent = `${t.speed.toFixed(1)} m/s`; $('hgt').textContent = `${t.height.toFixed(1)} m`;
   $('east').textContent = `${t.east.toFixed(0)} m`.replace('-', '−'); $('north').textContent = `${t.north.toFixed(0)} m`.replace('-', '−');
