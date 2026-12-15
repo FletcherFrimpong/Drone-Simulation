@@ -17,10 +17,17 @@ If the page is closed or stops sending for 2 seconds, the drone is told to hold 
 
 When the simulator's own battery is off (run_gazebo_world.sh sets SIM_BAT_DRAIN=0), this program is the
 drone's battery: a realistic pack (battery.py) that drains with flight time and effort, reported to the autopilot.
+Like a real drone, it does not let the pilot argue with an empty battery:
+    15 %  warning                      7 %  the autopilot flies home (the pilot may take over)
+     5 %  forced landing: the sticks only steer sideways, nothing can cancel it
+     2 %  the pack cannot hold a hover: the drone sinks fast
+     0 %  the motors stop and the drone drops
+and it will not take off below 7 % until a full battery is fitted.
 """
 import atexit
 import json
 import math
+import os
 import re
 import signal
 import subprocess
@@ -46,6 +53,9 @@ order = threading.Lock()          # one mode change at a time, so an older "take
 turn = {"n": 0, "taking": False}  # n counts commands given; a take-over that started before the latest one gives way
 COMMANDS = ("takeoff", "land", "home", "hold", "battery")
 pack = Battery()                  # the drone's battery, when this program provides it (see the top of this file)
+if os.environ.get("BATTERY_START"):   # for testing low-battery behaviour: start with a part-empty pack, e.g. BATTERY_START=0.12
+    pack.used_mah = (1 - float(os.environ["BATTERY_START"])) * 5000
+pack.speed = float(os.environ.get("BATTERY_FAST", 1))   # for testing: drain this many times faster
 HOSTS = (f"localhost:{PORT}", f"127.0.0.1:{PORT}")
 LINK_LOST = 3.0                   # seconds without a heartbeat before the readings are treated as stale
 
@@ -115,8 +125,10 @@ def pilot():
         if state["steering"] or state.get("ever"):
             # Once the autopilot has seen sticks it must keep seeing them, or it decides the pilot is
             # lost and flies home. So when nobody is steering, keep sending centred sticks.
-            live = state["steering"] and now - sticks["at"] < 0.5
+            live = (state["steering"] or state.get("forced")) and now - sticks["at"] < 0.5
             f, r, u, t = (sticks[k] if live else 0.0 for k in ("forward", "right", "up", "turn"))
+            if state.get("forced"):
+                u = min(u, 0.0)                       # a forced landing can be steered and hurried, never stopped
             link.mav.manual_control_send(1, int(f * 1000), int(r * 1000), int(500 + u * 500), int(t * 1000), 0)
         while True:
             m = link.recv_match(blocking=False)
@@ -152,6 +164,7 @@ def pilot():
                 "battery_min": round(pack.minutes_left, 1) if state.get("ours") else None,      # flying time left at the recent rate
                 "battery_v": round(pack.volts, 2) if state.get("ours") else None,
                 "battery_a": round(pack.amps, 1) if state.get("ours") else None,
+                "alarm": alarm(bool(armed)),
                 "flight": now - state["armed_at"] if state.get("armed_at") else 0,
                 "home": [*HERE_MAP.metres(home.latitude / 1e7, home.longitude / 1e7)] if home else None,
             }
@@ -160,6 +173,75 @@ def pilot():
                              f"east {HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7)[0]:.0f} m · north {HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7)[1]:.0f} m · "
                              f"height {p.relative_alt / 1000:.1f} m · facing {p.hdg / 100:.0f}°")
         time.sleep(0.05)
+
+
+LOW, CRITICAL, FORCED, FAILING = 15, 7, 5, 2       # battery percentages (see the top of this file)
+
+
+def alarm(armed):
+    """The battery warning for the page, or None."""
+    if not state.get("ours"):
+        return None
+    pct = pack.charge * 100
+    if state.get("dead"):
+        return "BATTERY DEAD · MOTORS STOPPED · FIT A FULL BATTERY"
+    if not armed:
+        return f"BATTERY {pct:.0f}% · TOO LOW TO FLY · FIT A FULL BATTERY" if pct <= CRITICAL else None
+    if pct <= FAILING:
+        return "BATTERY FAILING · CANNOT HOLD HEIGHT"
+    if pct <= FORCED:
+        return "BATTERY EMPTY · FORCED LANDING · STEER SIDEWAYS ONLY"
+    if pct <= CRITICAL:
+        return "BATTERY CRITICAL · FLYING HOME"
+    if pct <= LOW:
+        return f"LOW BATTERY · {pack.minutes_left:.0f} MIN LEFT · HEAD HOME"
+    return None
+
+
+def put_back(*names):
+    for name in names:
+        if borrowed.get(name) is not None:
+            px4("param", "set", name, borrowed.pop(name))
+
+
+def battery_guard():
+    """Enforces the empty-battery behaviour that the autopilot alone leaves to the pilot."""
+    while True:
+        time.sleep(0.5)
+        t = state.get("tel") or {}
+        if not state.get("ours") or not t.get("armed"):
+            if state.get("forced"):                   # landed (or dropped): settings back to normal
+                put_back("MPC_LAND_RC_HELP", "MPC_LAND_SPEED")
+            state.update(forced=False, sinking=False, returned=False)
+            continue
+        pct, airborne = pack.charge * 100, t.get("height", 0) > 0.3
+        if pct <= 0 and airborne:                     # the pack is flat: the motors stop
+            state["dead"] = True
+            state["last"] = "battery: dead, motors stopped"
+            print("  battery: flat in the air, motors stopped", flush=True)
+            px4("commander", "disarm", "-f")
+            continue
+        if FORCED < pct <= CRITICAL and airborne and not state.get("returned"):
+            state["returned"] = True                  # once: the pilot may take over again, as on a real drone
+            print("  battery: critical, flying home", flush=True)
+            with order:
+                turn["n"] += 1
+                state["steering"] = False
+                state["last"] = "battery critical: flying home"
+                px4("commander", "mode", "auto:rtl")
+        if pct <= FORCED and airborne:
+            if not state.get("forced"):
+                borrow("MPC_LAND_RC_HELP", 1)         # during the landing the sticks may move it sideways
+                state.update(forced=True, ever=True)
+                print("  battery: empty, forced landing", flush=True)
+            if pct <= FAILING and not state.get("sinking"):
+                borrow("MPC_LAND_SPEED", 2.5)         # too weak to hover: comes down fast
+                state["sinking"] = True
+            if t.get("mode") != "LAND":               # the pilot took over, or the autopilot chose otherwise: land
+                with order:
+                    turn["n"] += 1
+                    state["steering"] = False
+                    px4("commander", "land")
 
 
 def take_control(started):
@@ -251,14 +333,21 @@ class Handler(BaseHTTPRequestHandler):
                 sticks[k] = max(-1.0, min(1.0, v))
             sticks["at"] = time.time()
             moving = any(v != 0 for v in values.values())    # the page's closing all-zero message must not take control back
-            if moving and not state["steering"] and not turn["taking"]:
+            if moving and not state["steering"] and not turn["taking"] and not state.get("forced"):
                 turn["taking"] = True
                 threading.Thread(target=take_control, args=(turn["n"],), daemon=True).start()
         elif self.path == "/cmd" and body["name"] == "battery":    # swap for a full pack: only on the ground with the motors off
             if (state.get("tel") or {}).get("armed") or not state.get("ours"):
                 return self.send_error(409)
             pack.swap()
+            state["dead"] = False
             state["last"] = "battery: fresh pack fitted"
+        elif self.path == "/cmd" and state.get("forced") and body["name"] != "land":
+            state["last"] = f"{body['name']}: refused, the battery is empty and the drone is landing"
+            return self.send_error(409)
+        elif self.path == "/cmd" and body["name"] == "takeoff" and state.get("ours") and pack.charge * 100 <= CRITICAL:
+            state["last"] = "takeoff: refused, battery too low: fit a full battery"
+            return self.send_error(409)
         elif self.path == "/cmd":
             threading.Thread(target=command, args=(body["name"],), daemon=True).start()
         else:
@@ -269,6 +358,7 @@ class Handler(BaseHTTPRequestHandler):
 atexit.register(give_back)
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))     # so a plain "kill" also puts the settings back
 threading.Thread(target=pilot, daemon=True).start()
+threading.Thread(target=battery_guard, daemon=True).start()
 print(f"Fly the drone at http://localhost:{PORT}", flush=True)
 try:
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

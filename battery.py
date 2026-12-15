@@ -39,6 +39,7 @@ class Battery:
     def __init__(self, now=None):
         self.swap(now)
         self.hover_throttle = 0.74   # learned while the drone holds still; 74 % is what the simulated X500 shows
+        self.speed = 1.0             # time runs this many times faster (only for testing the empty-battery behaviour)
 
     def swap(self, now=None):
         """A freshly charged pack."""
@@ -48,7 +49,7 @@ class Battery:
     def update(self, armed, throttle, steady=False, now=None):
         """throttle: 0 to 1, how hard the motors work. steady: the drone is holding still (to learn the hover throttle)."""
         now = time.time() if now is None else now
-        dt, self.at = max(0.0, min(now - self.at, 1.0)), now
+        dt, self.at = max(0.0, min(now - self.at, 1.0)) * self.speed, now
         if armed and throttle is not None and throttle > 0.05:
             if steady:
                 self.hover_throttle += (throttle - self.hover_throttle) * min(1.0, dt / 20)

@@ -250,6 +250,8 @@ function update(t) {
   if (!t) { $('amber').textContent = 'WAITING FOR DRONE'; return; }
   const tilt = Math.hypot(t.roll, t.pitch);
   $('amber').textContent = `${t.mode} • ${t.height.toFixed(1)} M`;
+  $('alarm').textContent = t.alarm || ''; $('alarm').hidden = !t.alarm;
+  $('alarm').className = t.alarm && /EMPTY|FAILING|DEAD|TOO LOW/.test(t.alarm) ? 'bad' : '';
   $('lvl').style.setProperty('--w', pct(tilt, 30)); $('tilt').textContent = `${tilt.toFixed(0)}°`;
   $('hor').style.transform = `translateY(${(t.pitch * 2).toFixed(1)}px) rotate(${(-t.roll).toFixed(1)}deg)`;
   $('timer').textContent = $('ft').textContent = clock(t.flight);
