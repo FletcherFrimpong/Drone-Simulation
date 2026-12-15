@@ -1,5 +1,9 @@
 // The steering page's behaviour. steer.py serves this file fresh on every load, so edits here need only a page reload.
 const $ = id => document.getElementById(id);
+// film mode (?film=1, used by record_film.py): the view is lifted out of the page's scaled layout to fill the screen.
+// This must happen before Google's map starts: moving the map afterwards rebuilds it and the drone is not drawn again
+const FILM = new URLSearchParams(location.search).has('film');
+if (FILM) { document.body.classList.add('film'); document.body.append($('video')); }
 const CAM = 'http://localhost:8090/';
 
 // keep the whole board the same shape as the design, scaled to fit the window
@@ -194,6 +198,7 @@ setInterval(() => {
     const g = {forward: -dead(pad.axes[3]), right: dead(pad.axes[2]), up: -dead(pad.axes[1]), turn: dead(pad.axes[0])};
     for (const k in g) if (g[k] !== 0) s[k] = g[k];
   }
+  if (tour.on) Object.assign(s, tourSticks());
   // light the on-screen controls for whatever is steering right now: a click, the keyboard or a game controller
   if (drag.stL.x || drag.stL.y) { s.turn = drag.stL.x * 0.6; s.up = drag.stL.y; }
   if (drag.stR.x || drag.stR.y) { s.right = drag.stR.x; s.forward = drag.stR.y; }
@@ -326,6 +331,8 @@ $('snd').onclick = () => sound.toggle();
 
 function update(t) {
   sound.follow(t);
+  lastTel = t;
+  if (typeof filmUpdate === 'function') filmUpdate(t);
   if (t && t.lat && t.t_ms != null) {                // the autopilot's own velocities and turn rate, for glide() to carry the
     if (!real.vel || real.vel.t_ms !== t.t_ms) {      // drone on with; a repeat of the same reading keeps the prediction going
       const m = 1 / 111320;
@@ -389,3 +396,77 @@ let missed = 0;
 const live = ok => { $('badge').textContent = ok ? 'LIVE' : 'NO LINK'; $('badge').style.color = ok ? '' : '#ff6b5e'; };
 setInterval(() => fetch('/status').then(r => r.json()).then(j => { missed = 0; live(j.link); update(j.tel); if (!j.tel && j.text) $('amber').textContent = j.text.toUpperCase().slice(0, 40); })
   .catch(() => { if (++missed > 10) { live(false); $('amber').textContent = 'STEERING PROGRAM NOT RUNNING'; } }), 100);   // 10 a second, as the drone reports
+
+// ---- film mode (?film=1): full screen real city from the chase camera, with the names of well-known places
+if (FILM) {
+  if (!inReal()) $('treal').click();
+  if (typeof pick === 'function') pick('drone');
+}
+const SPOTS = [                                       // from OpenStreetMap; shown within "near" metres
+  { lat: 57.15524, lon: -2.07966, near: 110, name: 'Beach Ballroom', sub: 'On the Esplanade since 1929' },
+  { lat: 57.15110, lon: -2.07938, near: 130, name: "Codona's", sub: 'Amusement park and the big wheel' },
+  { lat: 57.15634, lon: -2.08101, near: 110, name: 'Linx Ice Arena', sub: 'Beach Boulevard' },
+  { lat: 57.15718, lon: -2.08386, near: 130, name: 'Broad Hill', sub: 'Looking over the Links and the sea' },
+  { lat: 57.15873, lon: -2.08842, near: 170, name: 'Pittodrie Stadium', sub: 'Home of Aberdeen FC' },
+  { lat: 57.15422, lon: -2.08229, near: 110, name: 'Transition Extreme', sub: 'Skate park and climbing centre' },
+  { lat: 57.15306, lon: -2.07734, near: 140, name: 'Aberdeen Beach', sub: 'Two miles of sand along the North Sea' },
+  { lat: 57.15665, lon: -2.07734, near: 140, name: 'Aberdeen Beach', sub: 'Two miles of sand along the North Sea' },
+  { lat: 57.15907, lon: -2.07767, near: 120, name: 'Aberdeen Beach', sub: 'Looking north towards the Don' },
+];
+function filmUpdate(t) {
+  if (!(FILM || tour.on) || !t) return;
+  $('fh').textContent = `${Math.max(0, t.height).toFixed(0)} m`;
+  $('fs').textContent = `${(t.speed || 0).toFixed(1)} m/s`;
+  if (t.battery != null) $('fb').textContent = `${t.battery}%`;
+  const m = 111320, c = Math.cos(t.lat * Math.PI / 180);
+  let best = null, bestD = 1e9;
+  for (const p of SPOTS) {
+    const d = Math.hypot((p.lat - t.lat) * m, (p.lon - t.lon) * m * c);
+    if (d < p.near && d < bestD) { best = p; bestD = d; }
+  }
+  if (best && t.height > 8) { $('fspotb').textContent = best.name; $('fspots').textContent = best.sub; }
+  $('fspot').classList.toggle('on', !!best && t.height > 8);
+}
+
+// ---- the tour pilot (startTour() from the console): flies the beach and the well-known places with the on-screen
+// sticks, exactly as a person would, so the sticks, readings and map show every move. Any key or drag hands back control
+let lastTel = null;
+const TOUR = [                      // east, north (metres from the world's centre), a name, seconds to stop and look
+  [-100, -6, 'Beach Ballroom'], [40, -60, 'the beach'], [40, -350, 'along the beach'], [-83, -467, "Codona's", 4],
+  [-260, -120, 'Transition Extreme'], [-355, 209, 'Broad Hill'], [-560, 355, 'Pittodrie Stadium', 6, 285],
+  [-182, 115, 'Linx Ice Arena'], [20, 420, 'the beach, north end'], [40, 150, 'along the beach'], [-180, -20, 'home'],
+];
+const TOUR_HEIGHT = 45;
+const tour = {on: false, i: 0, hold: 0, sticks: {forward: 0, right: 0, up: 0, turn: 0}, landing: false};
+function startTour() {
+  Object.assign(tour, {on: true, i: 0, hold: 0, landing: false});
+  document.body.classList.add('tourcap');
+  if (!lastTel || !lastTel.in_air) post('/cmd', {name: 'takeoff'});
+  return 'tour started';
+}
+function stopTour() { tour.on = false; tour.sticks = {forward: 0, right: 0, up: 0, turn: 0}; return 'tour stopped'; }
+addEventListener('keydown', () => tour.on && stopTour());
+function tourSticks() {
+  const t = lastTel, want = {forward: 0, right: 0, up: 0, turn: 0};
+  if (!t || !t.armed || t.height < 1.5) return tour.sticks;        // until the take-off has lifted it
+  const [e, n, name, stay, face] = TOUR[tour.i];
+  const de = e - t.east, dn = n - t.north, dist = Math.hypot(de, dn);
+  const wrap = a => ((a + 540) % 360) - 180;
+  const err = wrap(Math.atan2(de, dn) * 180 / Math.PI - t.heading);
+  want.up = Math.max(-1, Math.min(1, (TOUR_HEIGHT - t.height) / 12));
+  if (dist > 12) {
+    want.turn = Math.max(-1, Math.min(1, err / 50)) * 0.6;
+    const facing = Math.max(0, Math.cos(err * Math.PI / 180)) ** 3;   // only push forward once roughly facing the place
+    want.forward = Math.min(1, dist / 60) * facing;
+  } else if (stay && tour.hold < stay * 20) {                      // stop and look around (20 ticks a second)
+    tour.hold++;
+    if (face != null) want.turn = Math.max(-1, Math.min(1, wrap(face - t.heading) / 40)) * 0.6;
+  } else if (tour.i < TOUR.length - 1) {
+    tour.i++; tour.hold = 0;
+  } else if (!tour.landing) {
+    tour.landing = true; post('/cmd', {name: 'land'}); stopTour(); return tour.sticks;
+  }
+  for (const k in want) tour.sticks[k] += Math.max(-0.06, Math.min(0.06, want[k] - tour.sticks[k]));   // smooth, like a thumb
+  for (const k in tour.sticks) if (Math.abs(tour.sticks[k]) < 0.02) tour.sticks[k] = 0;
+  return tour.sticks;
+}

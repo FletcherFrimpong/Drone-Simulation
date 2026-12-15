@@ -126,6 +126,32 @@ button,.tap{cursor:pointer;user-select:none;-webkit-user-select:none}
 #video.real .grid, #video.real #hor, #video.real #focus { display: none; }
 #video.realmap #g3d { left: max(19%, 120px); }
 #video.realmap #alarm { top: 74px; bottom: auto; }   /* in the real city the pill goes to the top: at the bottom it covered Google's logo and the landed drone */   /* Google's logo and credits must never be covered: the map starts right of the left strip */
+
+/* film mode (?film=1): only the real-city view, full screen, with a title, live readings and the name of each
+   well-known place as the drone passes it. Google's logo and credits stay visible at the bottom left */
+body.film{overflow:hidden}
+body.film #video{position:fixed;inset:0;z-index:50;border-radius:0;margin:0}
+body.film #strip, body.film #topr, body.film #alarm, body.film #back{display:none!important}
+body.film #video.realmap #g3d{left:0}
+#film{display:none}
+body.film #film{display:block;position:absolute;inset:0;z-index:5;pointer-events:none;color:#fff;font-family:Inter,-apple-system,sans-serif;text-shadow:0 1px 12px rgba(0,0,0,.55)}
+#film .title{position:absolute;left:44px;top:38px}
+#film .title b{display:block;font-size:30px;font-weight:700;letter-spacing:-.01em}
+#film .title span{display:block;font-size:15px;opacity:.85;margin-top:6px;letter-spacing:.02em}
+#film .tel{position:absolute;right:44px;top:40px;display:flex;gap:26px;text-align:right}
+#film .tel div{font-size:12px;letter-spacing:.12em;opacity:.8}
+#film .tel b{display:block;font-size:26px;letter-spacing:0;opacity:1;font-variant-numeric:tabular-nums}
+#film .spot{position:absolute;left:50%;bottom:64px;transform:translateX(-50%);text-align:center;opacity:0;transition:opacity .9s}
+#film .spot.on{opacity:1}
+#film .spot b{display:block;font-size:40px;font-weight:700;letter-spacing:-.01em}
+#film .spot span{display:block;font-size:16px;opacity:.85;margin-top:6px}
+
+/* the place name on the pilot screen while the tour pilot flies */
+body.tourcap:not(.film) #film{display:block;position:absolute;inset:0;z-index:5;pointer-events:none;color:#fff;text-shadow:0 1px 10px rgba(0,0,0,.6)}
+body.tourcap:not(.film) #film .title, body.tourcap:not(.film) #film .tel{display:none}
+body.tourcap:not(.film) #film .spot{bottom:26px;left:calc(19% + 81% / 2)}
+body.tourcap:not(.film) #film .spot b{font-size:22px}
+body.tourcap:not(.film) #film .spot span{font-size:11px}
 </style></head><body><div id="back"></div>
 <div id="fit"><div id="board">
  <div id="rail"><b>R101</b>
@@ -140,6 +166,7 @@ button,.tap{cursor:pointer;user-select:none;-webkit-user-select:none}
    <div><span class="chip tap" data-c="takeoff" title="Take off" style="--c:#ff5a4d">T</span><span class="chip tap" data-c="land" title="Land" style="--c:#59d37a">L</span><br><span class="chip tap" data-c="home" title="Fly home" style="--c:#5b8dff">H</span><span class="chip tap" data-c="hold" title="Stop and hold (Space)" style="--c:#f2d64b">␣</span></div>
    <div id="hist"><span id="hval">H 0.0</span><svg viewBox="0 0 100 46" preserveAspectRatio="none"><path id="hpath" d="M0 46H100z" fill="#fff"/></svg></div></div>
   <div id="alarm" hidden></div><div id="hor"></div><div id="focus"></div>
+  <div id="film"><div class="title"><b>Aberdeen beach, by drone</b><span>PX4 autopilot · Gazebo simulation · flying a real-city route</span></div><div class="tel"><div>HEIGHT<b id="fh">0 m</b></div><div>SPEED<b id="fs">0 m/s</b></div><div>BATTERY<b id="fb">100%</b></div></div><div class="spot" id="fspot"><b id="fspotb"></b><span id="fspots"></span></div></div>
   <div id="topr"><div class="tap" id="snd" title="Sound on or off (M)">SOUND</div><div class="tap" data-c="hold" title="Stop and hold (Space)"><s></s>HOLD</div><div><u></u><span id="timer">00:00</span></div></div></div>
 
  <div id="info" class="card"><h2>X500 Quadcopter</h2><p>Simulated · Aberdeen beach, live feed</p>
