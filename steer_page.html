@@ -59,7 +59,7 @@ button,.tap{cursor:pointer;user-select:none;-webkit-user-select:none}
 .rb svg{width:16px;height:16px}
 #round .rb:after{content:attr(data-l);position:absolute;top:47px;font:500 8.5px Inter,-apple-system,sans-serif;color:#8b8b90;white-space:nowrap}
 /* bottom left */
-#ctl{padding:16px 18px;display:grid;grid-template-columns:23% 1fr auto;grid-template-rows:auto 1fr;gap:12px 18px}
+#ctl{padding:16px 18px;display:grid;grid-template-columns:23% 1fr;grid-template-rows:auto 1fr;gap:12px 18px}
 #tabs{grid-column:1/3;display:flex;align-items:center;gap:18px}
 #tabs .tg{background:#111;border-radius:9px;padding:3px;display:flex}
 #tabs .tg b{padding:6px 14px;border-radius:7px;font-size:11px;font-weight:600;color:#8b8b90;display:flex;gap:7px;align-items:center}
@@ -78,12 +78,32 @@ button,.tap{cursor:pointer;user-select:none;-webkit-user-select:none}
 #stats small{display:block;font-size:7.5px;letter-spacing:.14em;color:#77777d;margin-bottom:4px}
 #stats b{display:block;font-size:13.5px;font-weight:600;margin-bottom:12px}
 #stats p{margin:0 0 9px;font-size:10.5px;color:#66666c;font-weight:600}#stats p.on{color:#fff}
-#pad{grid-row:1/3;grid-column:3;display:flex;flex-direction:column;align-items:center;justify-content:space-between}
-#pad .two{display:flex;gap:12px}
-#dp{width:118px;height:118px;border-radius:50%;background:#2c2c2f;position:relative;display:grid;place-items:center}
-#dp:before{content:"";width:52px;height:52px;border-radius:50%;background:#19191b}
-#dp svg{position:absolute;width:14px;height:14px}
-#dp span{position:absolute;font-size:7.5px;color:#b5b5ba}
+/* DJI-style remote: left stick = height and turn, right stick = move; take off, fly home, land and hold between */
+#rc{grid-column:2;grid-row:2;display:flex;align-items:center;justify-content:space-around;min-height:0}
+#rc .stick{display:flex;flex-direction:column;align-items:center;gap:7px}
+#rc .stick em{font:600 8px Inter,-apple-system,sans-serif;letter-spacing:.1em;color:#8b8b90;font-style:normal}
+#rc .ring{position:relative;width:132px;height:132px;border-radius:50%;touch-action:none;cursor:grab;background:radial-gradient(circle,#19191b 0 34%,#26262a 35% 100%);box-shadow:inset 0 2px 8px #000,0 0 0 1px #333338;transition:box-shadow .08s}
+#rc .ring span{position:absolute;font:600 7.5px Inter,-apple-system,sans-serif;color:#9a9aa0;letter-spacing:.05em;white-space:nowrap;pointer-events:none;transition:color .08s}
+#rc .ring .t{top:9px;left:50%;transform:translateX(-50%)}#rc .ring .b{bottom:9px;left:50%;transform:translateX(-50%)}
+#rc .ring .l{left:10px;top:50%;transform:translateY(-50%)}#rc .ring .r{right:10px;top:50%;transform:translateY(-50%)}
+#rc .knob{position:absolute;left:50%;top:50%;width:42px;height:42px;border-radius:50%;pointer-events:none;transform:translate(calc(-50% + var(--x,0) * 30px),calc(-50% - var(--y,0) * 30px));background:radial-gradient(circle at 38% 32%,#9c9ca3,#45454b 60%,#222226);box-shadow:0 4px 10px #000,inset 0 0 0 3px #2b2b30;transition:transform .06s linear}
+#rc .knob:after{content:"";position:absolute;inset:14px;border-radius:50%;background:#1b1b1e;box-shadow:inset 0 1px 2px #000}
+#rc .lit .ring{box-shadow:inset 0 2px 8px #000,0 0 0 1.5px #5ee1ff,0 0 20px rgba(94,225,255,.25)}
+#rc .ring span.on{color:#5ee1ff}
+#rc .mid{display:flex;flex-direction:column;align-items:center;gap:12px}
+#rc .btns{display:flex;gap:12px}
+#rc .btn{display:flex;flex-direction:column;align-items:center;gap:5px;font:500 8.5px Inter,-apple-system,sans-serif;color:#a8a8ae;cursor:pointer}
+#rc .btn i{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:#2c2c2f;color:#fff;transition:all .08s}
+#rc .btn svg{width:16px;height:16px}
+#rc .btn:active i,#rc .btn.on i{background:#173a44;box-shadow:0 0 0 2px #5ee1ff,0 0 14px rgba(94,225,255,.5)}
+#rc .hold{font:700 9.5px Inter,-apple-system,sans-serif;letter-spacing:.1em;color:#fff;background:#2c2c2f;border-radius:20px;padding:8px 22px;display:flex;align-items:center;gap:7px;cursor:pointer;transition:all .08s}
+#rc .hold s{width:9px;height:9px;border-left:3px solid #ff5a4d;border-right:3px solid #ff5a4d;box-sizing:border-box}
+#rc .hold:active,#rc .hold.on{box-shadow:0 0 0 2px #ff5a4d,0 0 14px rgba(255,90,77,.45)}
+/* flight numbers in the right-hand card */
+#info .sigs{display:flex;gap:16px;margin:14px 0 16px}
+#info #stats{grid-template-columns:auto auto 1fr;gap:0 18px;align-content:start}
+#info #stats small{display:block;margin-top:0;white-space:nowrap}
+#info #stats b{white-space:nowrap;font-size:15px}
 /* compass */
 #comp{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:12px}
 #deg{background:#3d8fd6;border-radius:7px;padding:5px 12px;font-weight:700;font-size:12px;margin-bottom:8px}
@@ -114,19 +134,25 @@ button,.tap{cursor:pointer;user-select:none;-webkit-user-select:none}
  <div id="info" class="card"><h2>X500 Quadcopter</h2><p>Simulated · Aberdeen beach, live feed</p>
   <svg class="dr" viewBox="0 0 56 26"><path d="M4 6h14M38 6h14M11 6v5M45 6v5M11 11h34l-5 6H16zM22 17l-3 6M34 17l3 6" stroke-width="1.6"/></svg>
   <div class="line">Battery status<b class="amber" id="bat">–</b></div><small id="motors">waiting for the drone</small>
-  <div class="line">Height<b id="hbig">–</b></div><div class="track" id="htrack" style="--w:0%"></div>
-  <div id="slide"><em>SPD</em><div class="track" id="strack" style="--w:0%"></div><em id="sval">0.0</em></div>
-  <div id="round"><div class="rb tap" data-c="takeoff" data-l="Take off"><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></div><div class="rb tap" data-c="home" data-l="Fly home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 10v9h12v-9"/></svg></div><div class="rb tap" data-c="land" data-l="Land"><svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg></div></div></div>
-
- <div id="ctl" class="card">
-  <div id="tabs"><div class="tg tap" id="swap" title="Switch view (V)"><b class="on" id="tdrone" data-v="drone"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M5 5l4.5 4.5M19 5l-4.5 4.5M5 19l4.5-4.5M19 19l-4.5-4.5"/></svg>Drone</b><b id="tcam" data-v="camera"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="12" rx="2"/><circle cx="12" cy="13" r="3"/></svg>Camera</b><b id="treal" data-v="real"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>Real city</b></div>
-   <div class="sig"><em>GPS</em><i id="gpsbar"></i></div><div class="sig"><em>BAT</em><i id="batbar"></i></div></div>
-  <div id="map"><canvas id="mapc"></canvas><span id="maplbl">ABERDEEN BEACH</span></div>
+  <div class="sigs"><div class="sig"><em>GPS</em><i id="gpsbar"></i></div><div class="sig"><em>BAT</em><i id="batbar"></i></div></div>
   <div id="stats"><div><small>SPEED</small><b id="spd">–</b><small>HEIGHT</small><b id="hgt">–</b><small>FLIGHT TIME</small><b id="ft" style="margin:0">–</b></div>
    <div><small>EAST</small><b id="east">–</b><small>NORTH</small><b id="north">–</b><small>FACING</small><b id="face" style="margin:0">–</b></div>
    <div id="modes"><small>MODE</small><p data-m="POSITION">POSITION</p><p data-m="HOLD">HOLD</p><p data-m="RETURN">RETURN</p><p data-m="LAND" style="margin:0">LAND</p></div></div>
-  <div id="pad"><div class="two"><div class="rb tap" data-k="KeyW" title="Climb (W)">UP<small>W</small></div><div class="rb tap" data-k="KeyS" title="Descend (S)">DOWN<small>S</small></div></div>
-   <div id="dp"><svg class="tap" data-k="ArrowUp" style="top:6px;left:45px;padding:6px;width:28px;height:28px" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg><svg class="tap" data-k="ArrowDown" style="bottom:6px;left:45px;padding:6px;width:28px;height:28px" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg><svg class="tap" data-k="ArrowLeft" style="left:6px;top:45px;padding:6px;width:28px;height:28px" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg><svg class="tap" data-k="ArrowRight" style="right:6px;top:45px;padding:6px;width:28px;height:28px" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg><span style="top:34px">forward</span><span style="bottom:34px">back</span></div></div></div>
+ </div>
+
+ <div id="ctl" class="card">
+  <div id="tabs"><div class="tg tap" id="swap" title="Switch view (V)"><b class="on" id="tdrone" data-v="drone"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M5 5l4.5 4.5M19 5l-4.5 4.5M5 19l4.5-4.5M19 19l-4.5-4.5"/></svg>Drone</b><b id="tcam" data-v="camera"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="12" rx="2"/><circle cx="12" cy="13" r="3"/></svg>Camera</b><b id="treal" data-v="real"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>Real city</b></div>
+</div>
+  <div id="map"><canvas id="mapc"></canvas><span id="maplbl">ABERDEEN BEACH</span></div>
+  <div id="rc">
+   <div class="stick" id="stL"><div class="ring"><span class="t" data-on="up+">UP · W</span><span class="b" data-on="up-">DOWN · S</span><span class="l" data-on="turn-">Q</span><span class="r" data-on="turn+">E</span><i class="knob"></i></div><em>HEIGHT · TURN</em></div>
+   <div class="mid"><div class="btns">
+     <div class="btn tap" data-c="takeoff" title="Take off (T)"><i><svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg></i>Take off</div>
+     <div class="btn tap" data-c="home" title="Fly home (H)"><i><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 10v9h12v-9"/></svg></i>Fly home</div>
+     <div class="btn tap" data-c="land" title="Land (L)"><i><svg viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></svg></i>Land</div></div>
+    <div class="hold tap" data-c="hold" title="Stop and hold (Space)"><s></s>HOLD</div></div>
+   <div class="stick" id="stR"><div class="ring"><span class="t" data-on="forward+">FWD ↑</span><span class="b" data-on="forward-">BACK ↓</span><span class="l" data-on="right-">A</span><span class="r" data-on="right+">D</span><i class="knob"></i></div><em>MOVE</em></div>
+  </div></div>
 
  <div id="comp" class="card"><div id="deg">–</div>
   <div id="dial"><u></u><b style="left:50%;top:14%;transform:translateX(-50%)">N</b><b style="left:50%;bottom:14%;transform:translateX(-50%)">S</b><b style="left:15%;top:50%;transform:translateY(-50%)">W</b><b style="right:15%;top:50%;transform:translateY(-50%)">E</b><i id="needle"></i></div>

@@ -81,10 +81,27 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { if (e.key === 'Meta' || e.key === 'Control') down.clear(); else down.delete(e.code); });   // macOS sends no key-up for a key let go while Cmd is held
 addEventListener('blur', () => down.clear());
 document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => post('/cmd', {name: b.dataset.c}));
-document.querySelectorAll('[data-k]').forEach(b => {             // on-screen pad: hold to move, let go to stop
-  b.onpointerdown = e => { e.preventDefault(); down.add(b.dataset.k); };
-  b.onpointerup = b.onpointerleave = b.onpointercancel = () => down.delete(b.dataset.k);
+// on-screen sticks, like a drone remote: drag the left one for height and turn, the right one to move; let go and it springs back
+const drag = {stL: {x: 0, y: 0}, stR: {x: 0, y: 0}};
+['stL', 'stR'].forEach(id => {
+  const ring = $(id).querySelector('.ring');
+  const at = e => {
+    const r = ring.getBoundingClientRect(), reach = r.width * 0.3;
+    let x = (e.clientX - r.left - r.width / 2) / reach, y = -(e.clientY - r.top - r.height / 2) / reach;
+    const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; }
+    drag[id] = {x: Math.abs(x) < 0.15 ? 0 : x, y: Math.abs(y) < 0.15 ? 0 : y};
+  };
+  ring.onpointerdown = e => { e.preventDefault(); ring.setPointerCapture(e.pointerId); at(e); };
+  ring.onpointermove = e => { if (ring.hasPointerCapture(e.pointerId)) at(e); };
+  ring.onpointerup = ring.onpointercancel = () => { drag[id] = {x: 0, y: 0}; };
 });
+const showStick = (id, values) => {             // values: {name: amount}, names as in the labels' data-on
+  const el = $(id), c = v => Math.max(-1, Math.min(1, v)).toFixed(2), [x, y] = Object.values(values);
+  el.querySelector('.knob').style.setProperty('--x', c(x)); el.querySelector('.knob').style.setProperty('--y', c(y));
+  el.classList.toggle('lit', x !== 0 || y !== 0);
+  el.querySelectorAll('[data-on]').forEach(s => { const v = values[s.dataset.on.slice(0, -1)];
+    s.classList.toggle('on', s.dataset.on.endsWith('+') ? v > 0 : v < 0); });
+};
 const key = (plus, minus) => (down.has(plus) ? 1 : 0) - (down.has(minus) ? 1 : 0);
 const dead = v => !Number.isFinite(v) || Math.abs(v) < 0.12 ? 0 : v;
 let wasActive = false;
@@ -96,6 +113,12 @@ setInterval(() => {
     const g = {forward: -dead(pad.axes[3]), right: dead(pad.axes[2]), up: -dead(pad.axes[1]), turn: dead(pad.axes[0])};
     for (const k in g) if (g[k] !== 0) s[k] = g[k];
   }
+  // light the on-screen controls for whatever is steering right now: a click, the keyboard or a game controller
+  if (drag.stL.x || drag.stL.y) { s.turn = drag.stL.x * 0.6; s.up = drag.stL.y; }
+  if (drag.stR.x || drag.stR.y) { s.right = drag.stR.x; s.forward = drag.stR.y; }
+  // the sticks show whatever is steering: a drag, the keyboard or a game controller
+  showStick('stL', {turn: s.turn / 0.6, up: s.up});
+  showStick('stR', {right: s.right, forward: s.forward});
   const active = Object.values(s).some(v => v !== 0);
   if (active || wasActive) post('/stick', s);       // one last all-zero message tells the drone to stop
   wasActive = active;
@@ -231,8 +254,6 @@ function update(t) {
   $('timer').textContent = $('ft').textContent = clock(t.flight);
   $('bat').textContent = t.battery == null ? '–' : `${t.battery}%`;
   $('motors').textContent = t.armed ? (t.steering ? 'motors running · you are steering' : 'motors running') : 'motors off';
-  $('hbig').textContent = `${t.height.toFixed(1)} M`; $('htrack').style.setProperty('--w', pct(t.height, 120));
-  $('sval').textContent = t.speed.toFixed(1); $('strack').style.setProperty('--w', pct(t.speed, 15));
   $('gpsbar').style.setProperty('--w', pct(t.sats || 0, 12)); $('batbar').style.setProperty('--w', pct(t.battery || 0, 100));
   $('spd').textContent = `${t.speed.toFixed(1)} m/s`; $('hgt').textContent = `${t.height.toFixed(1)} m`;
   $('east').textContent = `${t.east.toFixed(0)} m`.replace('-', '−'); $('north').textContent = `${t.north.toFixed(0)} m`.replace('-', '−');
