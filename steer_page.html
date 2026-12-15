@@ -10,9 +10,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-l
 #rail b{font:italic 800 13px Inter,-apple-system,sans-serif;color:#fff;letter-spacing:.02em;margin-bottom:34px}
 #rail i{width:34px;height:34px;border-radius:10px;display:grid;place-items:center;margin-bottom:6px}
 #rail i svg{width:16px;height:16px}
-#rail i.on{background:#fff;color:#0b0b0c}
-#rail hr{width:22px;border:0;border-top:1px solid #2a2a2d;margin:10px 0 14px}
-#rail .me{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,#c9a27a,#6b4a34);margin-top:auto;margin-bottom:22px}
+#rail .push{margin-top:auto}
 .card{background:#1b1b1d;border-radius:20px;position:relative;overflow:hidden}
 /* video */
 #video{background:#000}
@@ -101,14 +99,8 @@ button,.tap{cursor:pointer;user-select:none;-webkit-user-select:none}
 <div id="fit"><div id="board">
  <div id="rail"><b>R101</b>
   <i class="tap" data-c="home" title="Fly home (H)"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/></svg></i>
-  <i class="on"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></svg></i>
   <i class="tap" id="railview" title="Switch view (V)"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/></svg></i>
-  <i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M5 5l4.5 4.5M19 5l-4.5 4.5M5 19l4.5-4.5M19 19l-4.5-4.5"/></svg></i>
-  <hr>
-  <i><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg></i>
-  <i><svg viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0112 0v6l2 2H4zM10 21h4"/></svg></i>
-  <i><svg viewBox="0 0 24 24"><path d="M5 21V4h12l-2 4 2 4H5"/></svg></i>
-  <span class="me"></span>
+  <span class="push"></span>
   <i class="tap" data-c="land" title="Land (L)"><svg viewBox="0 0 24 24"><path d="M12 3v9M6.5 7a8 8 0 1011 0"/></svg></i></div>
 
  <div id="video" class="card"><img id="view" alt=""><div id="g3d"><span id="g3dmsg">Loading the real city…</span></div><div class="grid"></div>
