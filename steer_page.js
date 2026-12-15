@@ -37,7 +37,7 @@ function startReal() {                                            // loads Googl
   window.gReady = async () => {
     try {
       const lib = await google.maps.importLibrary('maps3d');
-      real.map = new lib.Map3DElement({ center: { lat: place.lat0, lng: place.lon0, altitude: 30 }, range: 60, tilt: 68, heading: 0, mode: lib.MapMode ? lib.MapMode.SATELLITE : 'SATELLITE', defaultUIDisabled: true });
+      real.map = new lib.Map3DElement({ center: { lat: place.lat0, lng: place.lon0, altitude: 30 }, range: 60, tilt: 68, heading: 0, mode: lib.MapMode ? lib.MapMode.SATELLITE : 'SATELLITE', defaultUIHidden: true });
       $('g3d').append(real.map);
       const Mark = lib.Marker3DElement;
       if (Mark) { real.mark = new Mark({ position: { lat: place.lat0, lng: place.lon0, altitude: 30 }, altitudeMode: lib.AltitudeMode ? lib.AltitudeMode.RELATIVE_TO_GROUND : 'RELATIVE_TO_GROUND', extruded: true, label: 'DRONE' }); real.map.append(real.mark); }
@@ -57,7 +57,10 @@ function glide() {                                                // the camera 
   n.lat += (w.lat - n.lat) * f; n.lon += (w.lon - n.lon) * f; n.height += (w.height - n.height) * f;
   n.heading += (((w.heading - n.heading) % 360 + 540) % 360 - 180) * f;
   const at = { lat: n.lat, lng: n.lon, altitude: Math.max(1, n.height) };
-  real.map.center = at; real.map.heading = (n.heading + 360) % 360; real.map.tilt = 70; real.map.range = 38 + n.height * 0.5;
+  // Google's 3D city is built from aircraft photos: it looks real from the air and lumpy up close, so the camera
+  // films from well behind and above, like a drone shot, and pulls further back and looks further down as the drone climbs
+  real.map.center = at; real.map.heading = (n.heading + 360) % 360;
+  real.map.tilt = 62 - Math.min(14, Math.max(0, n.height) / 8); real.map.range = 200 + Math.max(0, n.height) * 2.5;
   if (real.mark) real.mark.position = at;
   if (!real.shown) { real.shown = true; $('g3dmsg').textContent = ''; }
 }
