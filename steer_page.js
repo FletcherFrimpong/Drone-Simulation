@@ -52,6 +52,9 @@ function startReal() {                                            // loads Googl
   window.gReady = async () => {
     try {
       const lib = await google.maps.importLibrary('maps3d');
+      // Safari's engine could otherwise get a model's settings before Google's element was fully set up, which
+      // broke the whole map ("Oops! Something went wrong"); so wait until both elements are registered
+      await Promise.all(['gmp-map-3d', 'gmp-model-3d'].map(n => customElements.whenDefined(n)));
       real.map = new lib.Map3DElement({ center: { lat: place.lat0, lng: place.lon0, altitude: 30 }, range: 60, tilt: 68, heading: 0, mode: lib.MapMode ? lib.MapMode.SATELLITE : 'SATELLITE', defaultUIHidden: true });
       $('g3d').append(real.map);
       // our own X500, built from Gazebo's meshes by make_drone_model.py, as one model each way: parked (blades still)
@@ -70,7 +73,7 @@ function startReal() {                                            // loads Googl
   };
   window.gm_authFailure = () => { $('g3dmsg').textContent = 'Google refused the key: check that Maps JavaScript API and Map Tiles API are switched on for it.'; };
   const s = document.createElement('script');
-  s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(window.GKEY)}&v=beta&libraries=maps3d&loading=async&callback=gReady`;
+  s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(window.GKEY)}&v=weekly&libraries=maps3d&loading=async&callback=gReady`;
   s.onerror = () => { $('g3dmsg').textContent = 'Could not reach Google Maps.'; };
   document.head.append(s);
 }
@@ -91,10 +94,12 @@ function showDrone(on, spinning) {                                // the drone i
 const STEP = +(new URLSearchParams(location.search).get('step') || 16);
 function glide() {                                                // the camera and the drone follow the readings smoothly
   requestAnimationFrame(glide);
-  if (!real.map || !real.want || !inReal()) return;
+  if (!real.map || !real.want || !inReal() || !real.map.isConnected) return;
   // readings arrive a few times a second: between them the drone is carried on at its last speed (for at most half a
   // second), and the drawn drone closes on that predicted spot quickly, so it flies with the real one instead of trailing it
-  const n = real.now || (real.now = { ...real.want }), w = real.want, f = 0.35, v = real.vel;
+  // the easing is by time, not by frame, so a slow frame doesn't make the drone lurch: about 70% of the way in 0.1 s
+  const tick = performance.now(), gap = Math.min(0.25, (tick - (real.tick || tick)) / 1000); real.tick = tick;
+  const n = real.now || (real.now = { ...real.want }), w = real.want, f = 1 - Math.exp(-gap / 0.08), v = real.vel;
   const ahead = v ? Math.min(0.5, (performance.now() - v.at) / 1000) : 0;
   const tLat = w.lat + (v ? v.lat * ahead : 0), tLon = w.lon + (v ? v.lon * ahead : 0), tH = w.height + (v ? v.h * ahead : 0);
   n.lat += (tLat - n.lat) * f; n.lon += (tLon - n.lon) * f; n.height += (tH - n.height) * f;
@@ -114,7 +119,10 @@ function glide() {                                                // the camera 
     // from behind and above like a chase drone, pulling back and looking further down as the drone climbs
     real.map.center = { lat: n.lat, lng: n.lon, altitude: GROUND + Math.max(1, h) };
     real.map.heading = deg(n.heading);
-    real.map.tilt = 68 - Math.min(14, h / 8); real.map.range = 35 + h * 1.0;
+    // low down the camera looks down more steeply, so it sits about 20 m above the drone and clear of the buildings
+    // around it (Google's map can't tell the camera to avoid them); higher up it levels out to show the horizon.
+    // Google's tilt is degrees from straight down: 50 is a steep look down, 68 a shallow one
+    real.map.tilt = 50 + Math.min(18, h * 0.45); real.map.range = 30 + h * 0.8;
   } else {
     // the drone's own camera: fixed to the body, looking straight ahead (it dips when the nose dips), held level like a gimbal
     const look = Math.max(20, Math.min(90, 90 + n.pitch)) * Math.PI / 180, r = 120;
@@ -318,7 +326,12 @@ $('snd').onclick = () => sound.toggle();
 
 function update(t) {
   sound.follow(t);
-  if (t && t.lat) {                                   // the speed between this reading and the last, for glide() to predict with
+  if (t && t.lat && t.t_ms != null) {                // the autopilot's own velocities and turn rate, for glide() to carry the
+    if (!real.vel || real.vel.t_ms !== t.t_ms) {      // drone on with; a repeat of the same reading keeps the prediction going
+      const m = 1 / 111320;
+      real.vel = { lat: (t.vn || 0) * m, lon: (t.ve || 0) * m / Math.cos(t.lat * Math.PI / 180), h: t.climb || 0, turn: t.yaw_rate || 0, at: performance.now(), t_ms: t.t_ms };
+    }
+  } else if (t && t.lat) {                            // (an older steer.py without them: the rate between two readings)
     const at = performance.now(), o = real.want, dt = o && real.vel ? (at - real.vel.at) / 1000 : 0;
     real.vel = dt > 0.02 && dt < 2 ? { lat: (t.lat - o.lat) / dt, lon: (t.lon - o.lon) / dt, h: (t.height - o.height) / dt,
       turn: (((t.heading - o.heading) % 360 + 540) % 360 - 180) / dt, at } : { lat: 0, lon: 0, h: 0, turn: 0, at };

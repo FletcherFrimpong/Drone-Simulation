@@ -162,6 +162,10 @@ def pilot():
                 "east": east, "north": north, "in_air": bool(armed) and in_air,
                 "lat": p.lat / 1e7, "lon": p.lon / 1e7, "height": p.relative_alt / 1000, "heading": p.hdg / 100,
                 "speed": math.hypot(p.vx, p.vy) / 100, "climb": -p.vz / 100,
+                # the autopilot's own velocities, turn rate and reading time, so the page can carry the drone on
+                # smoothly between readings without guessing them from two positions
+                "vn": p.vx / 100, "ve": p.vy / 100, "t_ms": p.time_boot_ms,
+                "yaw_rate": math.degrees(att.yawspeed) if att else 0.0,
                 "roll": math.degrees(att.roll) if att else 0.0, "pitch": math.degrees(att.pitch) if att else 0.0,
                 "sats": gps.satellites_visible if gps else None,
                 "throttle": hud.throttle if hud else None,            # 0 to 100: how hard the motors are working (the page's sound follows it)
