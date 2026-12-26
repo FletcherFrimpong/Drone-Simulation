@@ -40,7 +40,8 @@ import buildings
 import geo
 
 HERE = Path(__file__).parent
-HALF = 700.0        # the world reaches this far from the centre in each direction, metres
+HALF = 700.0        # the built world (real ground, buildings, aerial photo) reaches this far from the centre, metres
+OUTER = 10000.0     # past it, plain flat ground at sea level reaches this far, so the drone can fly over Google's 3D city
 CELLS = 140         # ground grid: one point every 10 m
 PHOTO_SIDE = 8192   # the aerial photo laid on the ground, dots along each side
 GZ = HERE / "PX4-Autopilot/Tools/simulation/gz"
@@ -372,6 +373,16 @@ def write_world(name, flat, zero):
       <sky></sky>
     </scene>
     <include><uri>model://{name}_place</uri><pose>0 0 0 0 0 0</pose></include>
+    <!-- a solid box, not a plane: the drone fell through a plane collision here (tested 26 Dec 2026) -->
+    <model name="outer_ground">
+      <static>true</static>
+      <pose>0 0 {-zero - 0.05:.2f} 0 0 0</pose>
+      <link name="link">
+        <collision name="collision"><pose>0 0 -1 0 0 0</pose><geometry><box><size>{2 * OUTER:.0f} {2 * OUTER:.0f} 2</size></box></geometry></collision>
+        <visual name="visual"><cast_shadows>false</cast_shadows><geometry><plane><normal>0 0 1</normal><size>{2 * OUTER:.0f} {2 * OUTER:.0f}</size></plane></geometry>
+          <material><ambient>0.36 0.42 0.33 1</ambient><diffuse>0.36 0.42 0.33 1</diffuse><specular>0 0 0 1</specular></material></visual>
+      </link>
+    </model>
     <light name="sunUTC" type="directional">
       <pose>0 0 500 0 -0 0</pose>
       <cast_shadows>true</cast_shadows>

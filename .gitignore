@@ -21,3 +21,5 @@ survey/zones/*.jpg
 *.log
 # Simulator pictures used in the design mock-ups: they show the aerial photo
 designs/*.jpg
+# Claude Code's own folder (worktrees, settings)
+/.claude/

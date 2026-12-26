@@ -5,7 +5,7 @@
 
 The route is a PX4 mission (MAVLink mission protocol), so the autopilot flies it smoothly and the same every time.
 It talks on PX4's second link (UDP 14540), leaving steer.py's link alone. Every point stays inside the Gazebo ground
-(within 600 m of the world's centre; the fence is at 680 m).
+(within 600 m of the world's centre; the built part of the world ends at 700 m).
 """
 import math
 import subprocess

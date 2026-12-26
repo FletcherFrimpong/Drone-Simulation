@@ -2,6 +2,8 @@
 
 A PX4 autopilot flying a quadcopter in Gazebo, in a 1.4 km square 3D copy of Aberdeen beach built from open map
 data and coloured from a Street View survey. You fly it from a web page with the keyboard or a game controller.
+Around that square, plain flat ground at sea level reaches 10 km from the centre, so in the page's "Real city" view
+you can fly anywhere over Google's 3D Aberdeen in that range.
 
 ## Fly it
 
@@ -87,3 +89,6 @@ notes (`survey/out`) are our own written observations and are kept.
   (6 m at 7 km), so a whole-city world needs tiles, each with its own centre.
 - Wall colours and windows the survey could not see are sensible guesses from the map's tags.
 - The sea is flat painted ground. There is no wind or weather.
+- Outside the 1.4 km square the ground is flat, at sea level, and nothing on it is solid: in the "Real city" view the
+  drone flies through Google's buildings and hills there, and Gazebo's own camera shows plain green.
+- The edge guard warns at 9.5 km from the centre and stops at 9.8 km; the autopilot's fence holds the drone at 9.9 km.

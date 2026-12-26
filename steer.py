@@ -43,7 +43,12 @@ import geo
 from battery import Battery
 
 HERE_MAP = geo.centre_of("aberdeen")     # latitude and longitude to metres from the world's centre
-FENCE = 680                              # the autopilot's own fence (m from the centre), behind the soft stop at 640 m
+# The Gazebo ground: the built 1.4 km square of Aberdeen in the middle, then plain flat ground at sea level out to
+# WORLD_EDGE (build_real_world.py's OUTER), so the drone can fly anywhere over Google's 3D city in that square.
+# Past it there is no ground, and a drone that comes down there falls for ever. So the pilot is warned at EDGE_WARN,
+# the sticks stop pushing outwards at EDGE_STOP, and the autopilot's own fence at FENCE holds the drone.
+WORLD_EDGE = 10000                       # metres east or north of the centre
+EDGE_WARN, EDGE_STOP, FENCE = WORLD_EDGE - 500, WORLD_EDGE - 200, WORLD_EDGE - 100
 FENCE_CORNERS = [HERE_MAP.latlon(e * FENCE, n * FENCE) for e, n in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
 BIN = Path(__file__).parent / "PX4-Autopilot/build/px4_sitl_default/bin"
 PORT = 8091
@@ -202,9 +207,6 @@ def pilot():
 
 
 LOW, CRITICAL, FORCED, FAILING = 15, 7, 5, 2       # battery percentages (see the top of this file)
-# The Gazebo ground is 1400 m square, centred on the world's centre; Google's real city carries on past it with no
-# visible edge, and a drone that comes down out there falls for ever. So the pilot is warned, then held inside.
-WORLD_EDGE, EDGE_STOP, EDGE_WARN = 700, 640, 600       # metres east or north of the centre
 
 
 def keep_inside(forward, right, tel):
