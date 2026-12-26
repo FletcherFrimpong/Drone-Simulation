@@ -7,6 +7,7 @@ pitched slate where the map says so or the building is a house, otherwise flat w
 What is real: outline, position, storey count and roof shape where the map records them, and flat-roof photos.
 What is a sensible guess: storey count and roof shape where the map is silent, and all wall colours and windows.
 """
+import functools
 import json
 import math
 import zlib
@@ -220,7 +221,8 @@ def facade_set(style, seed):
         g.rect(bay + 0.9, 0, 2 * bay - 0.9, 4.6, (176, 178, 180))                           # roller door
         for k in range(1, 31):
             g.hline(4.6 * k / 31, (146, 148, 150), bay + 0.9, 2 * bay - 0.9)
-        g.rect(bay + 0.8, 0, bay + 0.9, 4.7, (60, 62, 66)); g.rect(2 * bay - 0.9, 0, 2 * bay - 0.8, 4.7, (60, 62, 66))
+        g.rect(bay + 0.8, 0, bay + 0.9, 4.7, (60, 62, 66))
+        g.rect(2 * bay - 0.9, 0, 2 * bay - 0.8, 4.7, (60, 62, 66))
         g.rect(bay + 0.8, 4.6, 2 * bay - 0.8, 4.75, (60, 62, 66))
         g.door(3 * bay + 1.2, 0.05, 1.0, 2.1, (52, 70, 110), frame=(60, 62, 66))             # staff door
         g.window(0.9, 2.6, 3.2, 1.0, frame=(60, 62, 66), sill=None, cols=3, rows=1)          # office windows
@@ -437,6 +439,16 @@ def surveyed_look(real, storeys, flat):
 SIGN_FONT = "/System/Library/Fonts/Helvetica.ttc"
 
 
+@functools.cache
+def sign_font():
+    """Helvetica Bold on a Mac. Elsewhere Pillow's built-in font at the same size, so signs stay readable but look different."""
+    try:
+        return ImageFont.truetype(SIGN_FONT, 92, index=1)
+    except OSError:
+        print(f"  warning: no {SIGN_FONT}, signs use Pillow's own font: this world will not match one built on a Mac", flush=True)
+        return ImageFont.load_default(92)
+
+
 def sign_picture(name, board=None, ink=None, known=None):
     """A sign board with the place's name on it. Returns the picture and its width divided by its height.
     known: the place's own table of sign colours by name, used when no colours are given."""
@@ -445,12 +457,9 @@ def sign_picture(name, board=None, ink=None, known=None):
     board, ink = tuple(int(v) for v in board), tuple(int(v) for v in ink)
     if sum(abs(a - b) for a, b in zip(board, ink)) < 90:                 # lettering must stand out from its board
         ink = (255, 255, 255) if sum(board) < 380 else (20, 20, 24)
-    try:
-        font = ImageFont.truetype(SIGN_FONT, 92, index=1)
-    except OSError:
-        font = ImageFont.load_default(92)             # not a Mac: the built-in font, at the same size so signs stay readable
-    l, top, r, bottom = font.getbbox(name)
-    im = Image.new("RGB", (r - l + 110, 150), board)
+    font = sign_font()
+    left, _, right, _ = font.getbbox(name)
+    im = Image.new("RGB", (right - left + 110, 150), board)
     d = ImageDraw.Draw(im)
     d.text((im.width / 2, 75), name, font=font, fill=ink, anchor="mm")
     d.rectangle([0, 0, im.width - 1, 149], outline=tuple(int(v * 0.7) for v in board), width=5)
@@ -494,6 +503,62 @@ def levels_of(tags, default):
         return max(1, int(float(str(tags["building:levels"]).split(";")[0])))
     except (KeyError, ValueError):
         return default
+
+
+DEFAULT_LEVELS = {"granite": 3, "harl": 2, "block": 6, "brick": 2, "render": 1, "white": 4, "buff": 4, "townhouse": 3}
+PARAPET = 0.45                    # height of the low wall round a flat roof, metres
+
+
+def map_size(tags, area, key, place):
+    """A full building's (style, storeys, height in metres, pitched roof?) from the map's tags alone."""
+    kind, name, known = tags.get("building"), tags.get("name"), place["known_heights"]
+    style = pick_style(tags, area, key, place)
+    s = STYLES[style]
+    levels = 1
+    if s["hs"] == 0:                                  # a shed: one tall storey
+        height = known.get(name, 11.0 if kind == "sports_centre" else s["hg"] + (2.0 if area > 3000 else 0.0) + (key % 3) * 0.5)
+    elif style == "retail":
+        height = known.get(name, max(8.0, s["hg"] + s["hs"] * (levels_of(tags, 2) - 1)))
+    else:
+        levels = levels_of(tags, 2 if style == "granite" and area < 160 else DEFAULT_LEVELS[style])
+        if name in known:
+            levels = max(1, round((known[name] - s["hg"]) / s["hs"]) + 1)
+        height = s["hg"] + s["hs"] * (levels - 1)
+    shape = tags.get("roof:shape")
+    return style, levels, height, shape in PITCHED or (shape is None and style in ("granite", "harl", "townhouse", "buff", "white") and levels <= 4)
+
+
+def survey_size(real, levels, shed, area):
+    """A surveyed building's (storeys, height in metres, pitched roof?). levels: the map's storeys, used where the notes
+    give none. pitched is None where the survey does not settle the roof, so the map's guess stands."""
+    try:
+        storeys = int(real.get("storeys") or 0) or levels
+        h = float(real.get("height_m") or 0)
+    except (TypeError, ValueError):
+        storeys, h = levels, 0.0
+    if real.get("roof") in ("gabled", "hipped") and not shed and area < 1200:
+        pitched = True
+    else:
+        pitched = False if real.get("roof") in ("flat", "curved", "mono") else None
+    return storeys, (h if 2.0 <= h <= 45 else max(1, storeys) * 3.0), pitched
+
+
+def wall_top(height, pitched):
+    """How tall a wall picture is: to the eaves, or to the top of a flat roof's parapet."""
+    return height + (0.0 if pitched else PARAPET)
+
+
+def front_wall_size(ident, tags, real, area, place):
+    """(height in metres, flat roof?) of a building's front wall picture, as Builder.plan() decides them.
+    ai_walls.py asks for pictures of this height, so a painted wall fits the building it goes on."""
+    real = tidy_record(real)
+    style, levels, height, pitched = map_size(tags, area, zlib.crc32(str(ident).encode()), place)
+    if front_spec(tags, ident, style, area, place):
+        pitched = False
+    elif usable(real) and style != "retail":
+        _, height, said = survey_size(real, levels, STYLES[style]["hs"] == 0, area)
+        pitched = pitched if said is None else said
+    return wall_top(height, pitched), not pitched
 
 
 # ------------------------------------------------------------------ building the shapes
@@ -562,8 +627,8 @@ AI_SIDE = 1024                                          # those pictures are cut
 class Builder:
     """Turns building outlines into walls, roofs and signs, one building at a time: add() each, then finish()."""
     SMALL_KINDS = ("yes", "service", "shed", "hut", "kiosk", "garage", "garages", "toilets", "container")
-    DEFAULT_LEVELS = {"granite": 3, "harl": 2, "block": 6, "brick": 2, "render": 1, "white": 4, "buff": 4, "townhouse": 3}
-    PARAPET = 0.45                # height of the low wall round a flat roof, metres
+    DEFAULT_LEVELS = DEFAULT_LEVELS
+    PARAPET = PARAPET
 
     def __init__(self, ground, zero, photo_uv, survey, place):
         self.ground, self.zero, self.photo_uv, self.survey, self.place = ground, zero, photo_uv, survey, place
@@ -571,6 +636,7 @@ class Builder:
         self.soups, self.solids, self.counts = {}, [], {}
         self.signs, self.fronts, self.plains, self.placed = {}, {}, {}, []
         self.ai = {}                  # material -> (picture file, metres of wall the picture shows across)
+        self.unread_ai = []           # painted walls left out: no readable .json beside the picture
         self.real_roof = FromAbove(self.soup("roof_photo"), photo_uv)
 
     # ---- small helpers
@@ -684,59 +750,48 @@ class Builder:
 
     def plan(self, b, tags, real, poly, key, z_base, z_floor):
         """Decides a full building's style, height, roof and wall pictures: from the map, then from the survey if it was seen."""
-        kind, name = tags.get("building"), tags.get("name")
-        known = self.place["known_heights"]
-        style = pick_style(tags, poly.area, key, self.place)
+        kind = tags.get("building")
+        style, levels, height, pitched = map_size(tags, poly.area, key, self.place)
         s = STYLES[style]
         self.count(style)
         shed = s["hs"] == 0
-        levels = 1
-        if shed:
-            height = known.get(name, 11.0 if kind == "sports_centre" else s["hg"] + (2.0 if poly.area > 3000 else 0.0) + (key % 3) * 0.5)
-        elif style == "retail":
-            height = known.get(name, max(8.0, s["hg"] + s["hs"] * (levels_of(tags, 2) - 1)))
-        else:
-            levels = levels_of(tags, 2 if style == "granite" and poly.area < 160 else self.DEFAULT_LEVELS[style])
-            if name in known:
-                levels = max(1, round((known[name] - s["hg"]) / s["hs"]) + 1)
-            height = s["hg"] + s["hs"] * (levels - 1)
         shape = tags.get("roof:shape")
         p = Plan(b=b, tags=tags, real=real, poly=poly, key=key, z_base=z_base, z_floor=z_floor, kind=kind, style=style, s=s, shed=shed,
-                 levels=levels, height=height, material=None, look=None,
-                 pitched=shape in PITCHED or (shape is None and style in ("granite", "harl", "townhouse", "buff", "white") and levels <= 4),
+                 levels=levels, height=height, material=None, look=None, pitched=pitched,
                  hip=shape == "hipped" or style in ("harl", "buff"), chimneys=style == "granite",
                  front=front_spec(tags, b["id"], style, poly.area, self.place))
         self.placed.append(poly)
         if p.front:                                   # a shop painted as its real frontage, flat-roofed
             p.pitched = False
             p.material = f"front_{p.front}_{round(height)}"
-            self.fronts[p.material] = (self.place["fronts"][p.front], height + self.PARAPET)
+            self.fronts[p.material] = (self.place["fronts"][p.front], wall_top(height, False))
         elif usable(real) and style != "retail":      # seen in Street View: its real height, walls, windows and roof
-            try:
-                storeys = int(real.get("storeys") or 0) or levels
-                h = float(real.get("height_m") or 0)
-            except (TypeError, ValueError):
-                storeys, h = levels, 0.0
-            p.height = h if 2.0 <= h <= 45 else max(1, storeys) * 3.0
-            if real.get("roof") in ("gabled", "hipped") and not shed and poly.area < 1200:
-                p.pitched, p.hip = True, real["roof"] == "hipped"
-            elif real.get("roof") in ("flat", "curved", "mono"):
-                p.pitched = False
+            storeys, p.height, said = survey_size(real, levels, shed, poly.area)
+            if said is not None:
+                p.pitched = said
+            if said:
+                p.hip = real["roof"] == "hipped"
             p.chimneys = bool(real.get("chimneys"))
             p.look = surveyed_look(real, max(1, min(storeys, 14)), not p.pitched)
             p.material = "look_%08x_%d" % (zlib.crc32(repr(sorted(p.look.items())).encode()), round(p.height * 2))
-            self.fronts[p.material] = (p.look, p.height + (0.0 if p.pitched else self.PARAPET))
+            self.fronts[p.material] = (p.look, wall_top(p.height, p.pitched))
         painted = AI_WALLS / f"{b['id']}.jpg"
         if painted.exists() and usable(real):     # a picture of its own front wall wins over any drawn look; the other walls keep one
             try:
-                storeys = max(1, min(int(real.get("storeys") or 1), 14))
-            except (TypeError, ValueError):
-                storeys = 1
-            side = self.fronts[p.material][0] if p.material else surveyed_look(real, storeys, not p.pitched)
-            p.material = f"ai_{b['id']}"
-            self.fronts[p.material] = (side, p.height + (0.0 if p.pitched else self.PARAPET))
-            self.ai[p.material] = (painted, float(json.loads(painted.with_suffix(".json").read_text())["wide_m"]))
-            self.count("painted walls")
+                wide = float(json.loads(painted.with_suffix(".json").read_text())["wide_m"])
+            except (OSError, ValueError, KeyError, TypeError):   # no readable notes beside it: how wide it is is unknown
+                wide = None
+                self.unread_ai.append(painted.name)
+            if wide is not None:
+                try:
+                    storeys = max(1, min(int(real.get("storeys") or 1), 14))
+                except (TypeError, ValueError):
+                    storeys = 1
+                side = self.fronts[p.material][0] if p.material else surveyed_look(real, storeys, not p.pitched)
+                p.material = f"ai_{b['id']}"
+                self.fronts[p.material] = (side, wall_top(p.height, p.pitched))
+                self.ai[p.material] = (painted, wide)
+                self.count("painted walls")
         p.eave = z_floor + p.height
         p.ring = np.asarray(poly.exterior.coords)
         return p
@@ -847,6 +902,9 @@ class Builder:
     # ---- when every building is in
     def finish(self):
         """Adds what the survey saw between the buildings, paints every picture that was used, and hands it all back."""
+        if self.unread_ai:
+            print(f"  {len(self.unread_ai)} painted walls left out, no readable .json beside them in textures/ai: "
+                  + ", ".join(self.unread_ai[:5]) + (" ..." if len(self.unread_ai) > 5 else ""), flush=True)
         extras(self.survey, self.soup, self.paint, self.placed, self.ground, self.zero, self.photo_uv, self.solids, self.counts)
         pictures = {"roof_terracotta": roofing((178, 88, 54))}
         pictures.update({k: v[0] for k, v in self.signs.items()})

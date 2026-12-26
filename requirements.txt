@@ -8,4 +8,7 @@ trimesh==5.2.5
 pymavlink==2.4.50
 playwright==1.66.0
 overturemaps==2.1.2
+fast-simplification==0.2.0   # make_drone_model.py: trimesh's simplify_quadric_decimation needs it
+pycollada==0.9.3   # make_drone_model.py: trimesh reads PX4's .dae meshes with it
+imageio-ffmpeg==0.8.2   # record_film.py: an ffmpeg to write the MP4
 pyproj==3.7.2   # only used once, to check geo.py against a reference

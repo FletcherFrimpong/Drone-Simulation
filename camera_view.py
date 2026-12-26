@@ -143,6 +143,8 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.headers.get("Host") not in ("localhost:8090", "127.0.0.1:8090"):   # a website pointing its own name here gets nothing
+            return self.send_error(403)
         name = self.path.strip("/").split("?")[0]
         if name.endswith(".jpg") and latest.get(name[:-4], {}).get("jpeg"):
             self.send_response(200)

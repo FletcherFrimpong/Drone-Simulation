@@ -27,6 +27,7 @@ dash-table==5.0.0
 debugpy==1.8.22
 defusedxml==0.7.1
 executing==2.3.0
+fast-simplification==0.2.0
 fastapi==0.168.0
 fastcrc==0.5.0
 fastjsonschema==2.22.3
@@ -42,6 +43,7 @@ httpx==0.29.0
 idna==3.22
 imagecodecs==2026.3.6
 imageio==2.38.2
+imageio-ffmpeg==0.8.2
 importlib-metadata==10.2.0
 ipykernel==7.4.0
 ipympl==0.10.0
@@ -111,6 +113,7 @@ psutil==7.2.2
 ptyprocess==0.7.0
 pure-eval==0.2.4
 pyarrow==26.0.1
+pycollada==0.9.3
 pycparser==3.12
 pydantic==2.14.4
 pydantic-core==2.50.5

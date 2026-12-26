@@ -20,6 +20,7 @@ import geo
 BIN = Path(__file__).parent / "PX4-Autopilot/build/px4_sitl_default/bin"
 HEIGHT = 45            # metres above the take-off spot: over the roofs, low enough to know the places
 SPEED = 9              # metres a second along the route
+LONGEST = 20 * 60      # seconds: the tour takes about 7 minutes, so one not over by then has gone wrong
 ROUTE = [              # (east, north, what is there, seconds to hover, heading to face while hovering)
     (-100, -6, "Beach Ballroom", 0, None),
     (40, -60, "the beach", 0, None),
@@ -69,6 +70,8 @@ def main():
     if not link.wait_heartbeat(timeout=10):
         sys.exit("no heartbeat from the autopilot on UDP 14540: is the simulator running?")
     pos = link.recv_match(type="GLOBAL_POSITION_INT", blocking=True, timeout=5)     # take off where the drone stands
+    if pos is None:
+        sys.exit("the autopilot sent no position in 5 seconds (no GPS yet?): nothing was uploaded; try again in a minute")
     mission = items(place, (pos.lat / 1e7, pos.lon / 1e7))
     if not upload(link, mission):
         sys.exit("the autopilot did not accept the tour")
@@ -82,8 +85,8 @@ def main():
         out = subprocess.run([str(BIN / "px4-commander"), *args], capture_output=True, text=True, timeout=15)
         print(f"commander {' '.join(args)}:", (out.stdout + out.stderr).strip().splitlines()[-1:] or "ok", flush=True)
         time.sleep(1)
-    reached = -1
-    while True:
+    reached, end = -1, time.time() + LONGEST
+    while time.time() < end:
         m = link.recv_match(type=["MISSION_ITEM_REACHED", "HEARTBEAT"], blocking=True, timeout=5)
         if m and m.get_type() == "MISSION_ITEM_REACHED" and m.seq != reached:
             reached = m.seq
@@ -93,6 +96,8 @@ def main():
                 and not m.base_mode & mavutil.mavlink.MAV_MODE_FLAG_SAFETY_ARMED:
             print("landed: tour over", flush=True)
             return
+    sys.exit(f"the tour was not over after {LONGEST // 60} minutes (last reached: step {reached}); "
+             "the drone may still be flying: check with  .venv/bin/python drone.py status")
 
 
 if __name__ == "__main__":

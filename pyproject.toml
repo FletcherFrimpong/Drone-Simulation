@@ -1,0 +1,12 @@
+# Lint settings only: uvx ruff check .
+[tool.ruff]
+line-length = 200          # the code keeps one idea to a line; the longest lines are near 195
+target-version = "py311"   # .venv's Python
+extend-exclude = ["PX4-Autopilot", ".camvenv", "cache", "maps", "pictures"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]   # real mistakes only: syntax, undefined or unused names, bad imports
+ignore = ["E731"]                  # a short named lambda is house style
+
+[tool.ruff.lint.per-file-ignores]
+"preview_world.py" = ["E402"]      # Gazebo's settings must be in the environment before its modules load

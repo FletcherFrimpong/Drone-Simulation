@@ -34,10 +34,14 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from pymavlink import mavutil
+# MAVLink 2 from the first message: otherwise pymavlink starts in MAVLink 1 until the autopilot's first message
+# arrives, and the fence messages (whose mission_type field MAVLink 1 lacks) fail and stop the pilot loop
+os.environ.setdefault("MAVLINK20", "1")
+from pymavlink import mavutil  # noqa: E402  (must come after MAVLINK20 is set)
 
 import geo
 from battery import Battery
@@ -105,12 +109,26 @@ def give_back(*_):
 
 
 def pilot():
+    """Runs the ground-station loop, and starts it again on a fresh link if it ever fails: a loop that died quietly
+    would leave the page showing LIVE while the sticks, the edge guard and the battery had all stopped."""
+    while True:
+        try:
+            ground_station()
+        except Exception:
+            print("  the link to the drone failed and is starting again:", flush=True)
+            traceback.print_exc()
+            state.update(tel=None, link=False, steering=False, ours=None, text="the link to the drone failed: starting it again")
+            time.sleep(1)
+
+
+def ground_station():
     """Talks to the autopilot as a ground station: sends the sticks, reads back where the drone is."""
     link = mavutil.mavlink_connection("udpout:127.0.0.1:18570", source_system=255)
     seen, last_beat, last_pack = {}, 0.0, 0.0
     fence = {"sent": 0.0, "done": False}
     while True:
         now = time.time()
+        state["loop_at"] = now                        # /status checks this loop is still turning
         # the autopilot's own fence, the backstop behind keep_inside: a square inside the Gazebo ground, sent with
         # MAVLink's mission protocol (fence items); on a breach the autopilot holds (GF_ACTION=2, set at start-up)
         if state["link"] and not fence["done"] and now - fence["sent"] > 5:
@@ -120,6 +138,10 @@ def pilot():
             shown = re.search(r"SIM_BAT_DRAIN \[[^\]]*\] : (\S+)", px4("param", "show", "SIM_BAT_DRAIN"))
             state["ours"] = bool(shown) and float(shown.group(1)) == 0
             print("  battery: " + ("this program is the drone's battery (battery.py)" if state["ours"] else "the simulator's own battery"), flush=True)
+            if not (state.get("tel") or {}).get("armed"):
+                # the autopilot keeps its settings between starts, so an earlier run stopped mid-flight can have left
+                # these changed: put them back to PX4's own defaults (the start script sets NAV_DLL_ACT and COM_RCL_EXCEPT)
+                px4("param", "reset", "COM_RC_IN_MODE", "MPC_LAND_RC_HELP", "MPC_LAND_SPEED")
         if state.get("ours") and now - last_pack > 0.5:
             t = state.get("tel") or {}
             pack.update(t.get("armed", False), (t["throttle"] / 100) if t.get("throttle") is not None else None,
@@ -149,6 +171,8 @@ def pilot():
             m = link.recv_match(blocking=False)
             if m is None:
                 break
+            if m.get_type() == "HEARTBEAT" and (m.get_srcComponent() != 1 or m.autopilot == mavutil.mavlink.MAV_AUTOPILOT_INVALID):
+                continue                              # the camera's or another part's heartbeat: it has no flight mode
             seen[m.get_type()] = m
             if m.get_type() in ("MISSION_REQUEST_INT", "MISSION_REQUEST") and m.mission_type == mavutil.mavlink.MAV_MISSION_TYPE_FENCE:
                 lat, lon = FENCE_CORNERS[m.seq]
@@ -163,6 +187,7 @@ def pilot():
                 state["beat"] = now
         if seen and now - state.get("beat", 0.0) > LINK_LOST:    # the simulator stopped: do not show old readings as live
             seen.clear()
+            fence.update(sent=0.0, done=False)        # a restarted simulator may have forgotten it: send it again
             state.update(tel=None, link=False, steering=False, ours=None, text="no link to the drone (is the simulator running?)")
         if "HEARTBEAT" in seen and "GLOBAL_POSITION_INT" in seen:
             hb, p = seen["HEARTBEAT"], seen["GLOBAL_POSITION_INT"]
@@ -177,12 +202,14 @@ def pilot():
                 link.mav.command_long_send(1, 1, mavutil.mavlink.MAV_CMD_REQUEST_MESSAGE, 0, 242, 0, 0, 0, 0, 0, 0)
             att, gps, sys_, home, hud = (seen.get(k) for k in ("ATTITUDE", "GPS_RAW_INT", "SYS_STATUS", "HOME_POSITION", "VFR_HUD"))
             east, north = HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7)
+            # 65535 means the autopilot does not know its heading yet: use the attitude's yaw, or north
+            heading = p.hdg / 100 if p.hdg != 65535 else (math.degrees(att.yaw) % 360 if att else 0.0)
             ext = seen.get("EXTENDED_SYS_STATE")      # the autopilot's own judgement: on the ground, taking off, flying, landing
             in_air = ext.landed_state in (2, 3, 4) if ext and ext.landed_state else p.relative_alt / 1000 > 0.3
             state["tel"] = {
                 "mode": NAMES.get(state["mode"], state["mode"]), "armed": bool(armed), "steering": state["steering"],
                 "east": east, "north": north, "in_air": bool(armed) and in_air,
-                "lat": p.lat / 1e7, "lon": p.lon / 1e7, "height": p.relative_alt / 1000, "heading": p.hdg / 100,
+                "lat": p.lat / 1e7, "lon": p.lon / 1e7, "height": p.relative_alt / 1000, "heading": heading,
                 "speed": math.hypot(p.vx, p.vy) / 100, "climb": -p.vz / 100,
                 # the autopilot's own velocities, turn rate and reading time, so the page can carry the drone on
                 # smoothly between readings without guessing them from two positions
@@ -202,7 +229,7 @@ def pilot():
             state["link"] = True
             state["text"] = (f"{state['mode']} · motors {'running' if armed else 'off'} · "
                              f"east {HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7)[0]:.0f} m · north {HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7)[1]:.0f} m · "
-                             f"height {p.relative_alt / 1000:.1f} m · facing {p.hdg / 100:.0f}°")
+                             f"height {p.relative_alt / 1000:.1f} m · facing {heading:.0f}°")
         time.sleep(0.05)
 
 
@@ -335,12 +362,18 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body if isinstance(body, bytes) else body.encode())
 
     def do_GET(self):
+        if self.headers.get("Host") not in HOSTS:     # a website that points its own name at this computer gets nothing
+            return self.send_error(403)
         if self.path == "/status":
-            self.reply(json.dumps({"text": state["text"], "steering": state["steering"], "tel": state.get("tel"),
-                                   "link": state["link"], "last": state["last"]}))
+            stalled = time.time() - state.get("loop_at", 0.0) > LINK_LOST     # the pilot loop has stopped turning
+            self.reply(json.dumps({"text": "the steering program has lost the drone" if stalled else state["text"],
+                                   "steering": state["steering"], "tel": None if stalled else state.get("tel"),
+                                   "link": state["link"] and not stalled, "last": state["last"]}))
         elif self.path.split("?")[0] == "/gkey.js":      # the Google Maps key for the "Real city" view, if one has been saved
-            if self.headers.get("Host") not in HOSTS or self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"):
-                return self.send_error(403)           # another website must not be able to load the key
+            # only to this program's own page: a browser too old to say where a request comes from gets nothing either,
+            # or any website could load this script and read the key
+            if self.headers.get("Sec-Fetch-Site") not in ("same-origin", "none"):
+                return self.send_error(403)
             kept = HERE / ".google_maps_key"
             self.reply("window.GKEY=" + json.dumps(kept.read_text().strip() if kept.exists() else "") + ";", "text/javascript")
         elif re.fullmatch(r"/models/[a-z_]+\.glb", self.path.split("?")[0]):   # the drone drawn in the real city, made by make_drone_model.py
@@ -368,13 +401,17 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("not an object")
             if self.path == "/stick":
                 values = {k: float(body.get(k, 0)) for k in ("forward", "right", "up", "turn")}
-                if not all(math.isfinite(v) for v in values.values()):
+                seq = float(body.get("seq", 0))       # the page numbers its messages: an older one arriving late is dropped
+                if not all(math.isfinite(v) for v in (*values.values(), seq)):
                     raise ValueError("not a number")
             elif self.path == "/cmd" and body.get("name") not in COMMANDS:
                 raise ValueError("unknown command")
         except (ValueError, TypeError):
             return self.send_error(400)
         if self.path == "/stick":
+            if seq and seq <= sticks.get("seq", 0):
+                return self.reply("{}")
+            sticks["seq"] = seq
             for k, v in values.items():
                 sticks[k] = max(-1.0, min(1.0, v))
             sticks["at"] = time.time()

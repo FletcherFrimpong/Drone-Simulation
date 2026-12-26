@@ -4,7 +4,8 @@
 # Worlds: baylands forest ridge walls windy lawn default (and aberdeen, once built)
 # Then open the 3D window with:  ./open_gazebo_window.sh
 # Stop with: ./stop_sim.sh
-eval "$(/opt/homebrew/bin/brew shellenv)"
+BREW="$(command -v brew || ls /opt/homebrew/bin/brew /usr/local/bin/brew 2>/dev/null | head -1)"
+[ -n "$BREW" ] && eval "$("$BREW" shellenv)"    # Gazebo from Homebrew on a Mac; elsewhere it must already be on the PATH
 # a world can have a saved flat starting spot, e.g. aberdeen_start_pose.txt
 START="$(cat "$(dirname "$0")/${1:-baylands}_start_pose.txt" 2>/dev/null)"
 [ -n "$START" ] && export PX4_GZ_MODEL_POSE="${PX4_GZ_MODEL_POSE:-$START}"
@@ -18,5 +19,7 @@ export PX4_PARAM_SIM_BAT_DRAIN=0 PX4_PARAM_COM_LOW_BAT_ACT=3
 # descent at 2% and the motors stopping at 0%
 export PX4_PARAM_BAT_LOW_THR=0.15 PX4_PARAM_BAT_CRIT_THR=0.07 PX4_PARAM_BAT_EMERGEN_THR=0.05
 export PX4_PARAM_GF_ACTION=2     # leaving the fence steer.py uploads (9.9 km around the centre): hold
-cd "$(dirname "$0")/PX4-Autopilot" && . .venv/bin/activate && cd build/px4_sitl_default/rootfs && \
+cd "$(dirname "$0")/PX4-Autopilot" || { echo "PX4-Autopilot is missing: see Setting up in README.md"; exit 1; }
+[ -f .venv/bin/activate ] && . .venv/bin/activate    # PX4's own Python environment, if it was made with one
+cd build/px4_sitl_default/rootfs || { echo "PX4 is not built: run  make px4_sitl  in PX4-Autopilot"; exit 1; }
 GZ_IP=127.0.0.1 HEADLESS=1 PX4_GZ_MODEL_POSE="${PX4_GZ_MODEL_POSE:-0,0,0.6,0,0,0}" PX4_GZ_WORLD="${1:-baylands}" PX4_SYS_AUTOSTART=4001 PX4_SIM_MODEL="gz_${2:-x500_mono_cam}" exec ../bin/px4 -d ../etc

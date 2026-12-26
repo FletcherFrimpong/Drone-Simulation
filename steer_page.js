@@ -163,7 +163,7 @@ addEventListener('keydown', e => {
   if (e.code === 'KeyM' && !e.repeat) sound.toggle();
 });
 addEventListener('keyup', e => { if (e.key === 'Meta' || e.key === 'Control') down.clear(); else down.delete(e.code); });   // macOS sends no key-up for a key let go while Cmd is held
-addEventListener('blur', () => down.clear());
+addEventListener('blur', () => { down.clear(); for (const id in drag) drag[id] = {x: 0, y: 0}; });   // a lost window lets go of every key and stick
 document.querySelectorAll('[data-c]').forEach(b => b.onclick = () => post('/cmd', {name: b.dataset.c}));
 $('newbat').onclick = () => post('/cmd', {name: 'battery'});     // a full pack: only works on the ground
 // on-screen sticks, like a drone remote: drag the left one for height and turn, the right one to move; let go and it springs back
@@ -206,6 +206,9 @@ setInterval(() => {
   showStick('stL', {turn: s.turn / 0.6, up: s.up});
   showStick('stR', {right: s.right, forward: s.forward});
   const active = Object.values(s).some(v => v !== 0);
+  // numbered, so a message that arrives after a newer one (they travel on separate connections) is dropped; counted
+  // from the page's start time, so a reloaded page's numbers carry on above the old page's
+  s.seq = Math.round((performance.timeOrigin + performance.now()) * 1000);
   if (active || wasActive) post('/stick', s);       // one last all-zero message tells the drone to stop
   wasActive = active;
 }, 50);
@@ -338,10 +341,6 @@ function update(t) {
       const m = 1 / 111320;
       real.vel = { lat: (t.vn || 0) * m, lon: (t.ve || 0) * m / Math.cos(t.lat * Math.PI / 180), h: t.climb || 0, turn: t.yaw_rate || 0, at: performance.now(), t_ms: t.t_ms };
     }
-  } else if (t && t.lat) {                            // (an older steer.py without them: the rate between two readings)
-    const at = performance.now(), o = real.want, dt = o && real.vel ? (at - real.vel.at) / 1000 : 0;
-    real.vel = dt > 0.02 && dt < 2 ? { lat: (t.lat - o.lat) / dt, lon: (t.lon - o.lon) / dt, h: (t.height - o.height) / dt,
-      turn: (((t.heading - o.heading) % 360 + 540) % 360 - 180) / dt, at } : { lat: 0, lon: 0, h: 0, turn: 0, at };
   }
   if (t && t.lat) real.want = { lat: t.lat, lon: t.lon, height: t.height, heading: t.heading, roll: t.roll, pitch: t.pitch, armed: t.armed, throttle: t.throttle };
   if (!t) { $('amber').textContent = 'WAITING FOR DRONE'; return; }
@@ -392,10 +391,15 @@ function update(t) {
 }
 // The badge says LIVE only while readings are really arriving: not when this page has lost the steering program,
 // nor when the steering program has lost the drone.
-let missed = 0;
+let missed = 0, asking = false;
 const live = ok => { $('badge').textContent = ok ? 'LIVE' : 'NO LINK'; $('badge').style.color = ok ? '' : '#ff6b5e'; };
-setInterval(() => fetch('/status').then(r => r.json()).then(j => { missed = 0; live(j.link); update(j.tel); if (!j.tel && j.text) $('amber').textContent = j.text.toUpperCase().slice(0, 40); })
-  .catch(() => { if (++missed > 10) { live(false); $('amber').textContent = 'STEERING PROGRAM NOT RUNNING'; } }), 100);   // 10 a second, as the drone reports
+setInterval(() => {                                  // 10 a second, as the drone reports; one question at a time, so a slow
+  if (asking) return;                                // answer does not pile requests up behind it
+  asking = true;
+  fetch('/status').then(r => r.json()).then(j => { missed = 0; live(j.link); update(j.tel); if (!j.tel && j.text) $('amber').textContent = j.text.toUpperCase().slice(0, 40); })
+    .catch(() => { if (++missed > 10) { live(false); $('amber').textContent = 'STEERING PROGRAM NOT RUNNING'; } })
+    .finally(() => { asking = false; });
+}, 100);
 
 // ---- film mode (?film=1): full screen real city from the chase camera, with the names of well-known places
 if (FILM) {

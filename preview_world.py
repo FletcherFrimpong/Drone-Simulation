@@ -1,9 +1,10 @@
 """Takes pictures of a built world without touching a running flight.
 
-    .camvenv/bin/python preview_world.py aberdeen_preview out_folder
+    .camvenv/bin/python preview_world.py aberdeen_preview out_folder ['[[x,y,z, look_x,look_y,look_z], ...]']
 
 Starts a second, separate copy of the simulator (its own "partition", so it cannot see or disturb the one PX4 is
-flying in), puts a camera at a few viewpoints and saves a picture from each.
+flying in), puts a camera at a few viewpoints and saves a picture from each. A viewpoint is where the camera stands
+and the point it looks at, in metres east, north and up from the world's centre.
 """
 import json
 import math
@@ -13,6 +14,9 @@ import sys
 import time
 from pathlib import Path
 
+if len(sys.argv) < 3:
+    print(__doc__, file=sys.stderr)
+    sys.exit(2)
 NAME, OUT = sys.argv[1], Path(sys.argv[2])
 HERE = Path(__file__).parent
 GZ = HERE / "PX4-Autopilot/Tools/simulation/gz"

@@ -28,12 +28,17 @@ from io import BytesIO
 from pathlib import Path
 
 from PIL import Image
+from shapely.geometry import Polygon
+
+import buildings
+import geo
 
 HERE = Path(__file__).parent
 OUT = HERE / "textures" / "ai"
 MODEL = "gpt-6.3-astra"
 SIZE = (1536, 1024)                 # what the image tool makes; the wall shown is 1.5 times as wide as it is tall
-PARAPET = 0.45                      # as buildings.Builder.PARAPET: a flat roof's low wall is part of the picture
+OUTLINES = HERE / "cache" / "aberdeen_outlines.json"     # written by build_real_world.py aberdeen
+PLACE = buildings.load_place(geo.PLACES / "aberdeen.json")
 
 
 def records(all_seen=False):
@@ -45,31 +50,32 @@ def records(all_seen=False):
     return found
 
 
-def wall_height(rec):
-    """The height buildings.py gives this building's wall picture, in metres: as Builder.plan() works it out."""
-    try:
-        h = float(rec.get("height_m") or 0)
-        storeys = int(rec.get("storeys") or 0)
-    except (TypeError, ValueError):
-        h, storeys = 0.0, 0
-    h = h if 2.0 <= h <= 45 else max(1, storeys or 2) * 3.0
-    flat = rec.get("roof") in ("flat", "curved", "mono") or rec.get("roof") not in ("gabled", "hipped")
-    return h + (PARAPET if flat else 0.0)
+def outlines():
+    """The map's outlines as the last build of aberdeen kept them: {id: (tags, area in square metres)}."""
+    if not OUTLINES.exists():
+        sys.exit(f"{OUTLINES.relative_to(HERE)} is missing: build the world first (.venv/bin/python build_real_world.py aberdeen)")
+    return {str(o["id"]): (o["tags"], Polygon(o["ring"]).buffer(0).area) for o in json.loads(OUTLINES.read_text())}
+
+
+def wall_height(rec, mapped=None):
+    """(height in metres, flat roof?) of this building's wall picture: buildings.py's own rule, from the map and the survey."""
+    tags, area = (mapped or {}).get(str(rec.get("id")), ({}, 0.0))
+    return buildings.front_wall_size(rec.get("id"), tags, rec, area, PLACE)
 
 
 def rgb(c):
     return "#%02x%02x%02x" % tuple(int(v) for v in c) if isinstance(c, (list, tuple)) and len(c) == 3 else None
 
 
-def describe(rec):
-    """What we ask for, in words, from the survey notes alone."""
-    tall = wall_height(rec)
+def describe(rec, mapped=None):
+    """What we ask for, in words, from the survey notes alone (and the map's outline, for the wall's height)."""
+    tall, flat = wall_height(rec, mapped)
     wide = tall * SIZE[0] / SIZE[1]
     parts = [
         "Generate a photorealistic texture of a building's front wall, for a 3D model.",
         f"It is a flat, perfectly straight-on elevation (orthographic, no perspective) of a {wide:.0f} metre wide stretch of the wall, "
         f"{tall:.1f} metres tall: the bottom edge of the picture is pavement level and the top edge is the top of the wall"
-        + (" including the low parapet of the flat roof." if rec.get("roof") not in ("gabled", "hipped") else " at the eaves.")
+        + (" including the low parapet of the flat roof." if flat else " at the eaves.")
         + " The wall fills the picture edge to edge: no sky, no roof, no ground, no neighbouring buildings.",
         f"The building: {rec.get('what', '').strip()}",
         f"{rec.get('storeys') or 'one'} storeys. Main wall colour {rgb(rec.get('wall'))}, material: {rec.get('wall_material') or 'render'}.",
@@ -89,8 +95,8 @@ def describe(rec):
     return " ".join(parts), round(wide, 2), round(tall, 2)
 
 
-def paint(ident, rec, refs=()):
-    prompt, wide, tall = describe(rec)
+def paint(ident, rec, refs=(), mapped=None):
+    prompt, wide, tall = describe(rec, mapped)
     content = prompt
     if refs:
         prompt += (" Attached are freely licensed photographs taken near this building. Where a photograph shows this building, "
@@ -117,6 +123,8 @@ def paint(ident, rec, refs=()):
                 time.sleep(20)
                 continue
             return f"{ident}: no answer ({e})"
+        except ValueError as e:                       # the reply was not JSON: report it and go on to the next building
+            return f"{ident}: unreadable answer ({e})"
     for item in answer.get("output", []):
         if item.get("type") == "image_generation_call" and item.get("result"):
             Image.open(BytesIO(base64.b64decode(item["result"]))).convert("RGB").save(OUT / f"{ident}.jpg", quality=90)
@@ -125,6 +133,14 @@ def paint(ident, rec, refs=()):
                                                           "reference_photos": [{k: r.get(k) for k in ("title", "author", "license", "page")} for r in refs]}, indent=1))
             return f"{ident}: painted in {time.time() - started:.0f} s ({wide} m x {tall} m)"
     return f"{ident}: no picture came back"
+
+
+def safely(ident, *args):
+    """paint(), but anything that goes wrong with one building is reported and the others carry on."""
+    try:
+        return paint(ident, *args)
+    except Exception as e:
+        return f"{ident}: failed ({e!r:.200})"
 
 
 def small(path):
@@ -136,14 +152,13 @@ def small(path):
     return buf.getvalue()
 
 
-def stand_in(ident):
+def stand_in(ident, mapped):
     """A minimal description for a building the survey has no notes on, from the map's tags."""
-    for o in json.loads((HERE / "cache" / "aberdeen_outlines.json").read_text()):
-        if str(o["id"]) == ident:
-            tags = o["tags"]
-            return {"id": ident, "what": f"{tags.get('name') or 'A building'} ({tags.get('building', 'building')}) on {tags.get('addr:street', 'the Aberdeen beachfront')}",
-                    "storeys": tags.get("building:levels") or 2, "roof": tags.get("roof:shape"), "wall_material": tags.get("building:material")}
-    return None
+    if ident not in mapped:
+        return None
+    tags = mapped[ident][0]
+    return {"id": ident, "what": f"{tags.get('name') or 'A building'} ({tags.get('building', 'building')}) on {tags.get('addr:street', 'the Aberdeen beachfront')}",
+            "storeys": tags.get("building:levels") or 2, "roof": tags.get("roof:shape"), "wall_material": tags.get("building:material")}
 
 
 def main():
@@ -156,10 +171,10 @@ def main():
     p.add_argument("--references", help="JSON file of free reference photos per building id (see above)")
     a = p.parse_args()
     refs = json.loads(Path(a.references).read_text()) if a.references else {}
-    found = records(all_seen=bool(refs))
+    found, mapped = records(all_seen=bool(refs)), outlines()
     for ident in refs:
-        if ident not in found and stand_in(ident):
-            found[ident] = stand_in(ident)
+        if ident not in found and stand_in(ident, mapped):
+            found[ident] = stand_in(ident, mapped)
     if refs and not a.ids:
         a.ids = ",".join(refs)
     ids = a.ids.split(",") if a.ids else sorted(found, key=lambda i: (found[i].get("confidence") != "high", i))
@@ -171,7 +186,7 @@ def main():
         print("not in the survey (or not seen standing):", ", ".join(missing))
     if a.dry_run:
         for i in todo:
-            print(f"--- {i}\n{describe(found[i])[0]}\n")
+            print(f"--- {i}\n{describe(found[i], mapped)[0]}\n")
         print(f"{len(todo)} would be painted")
         return
     if not os.environ.get("OPENAI_API_KEY"):
@@ -179,7 +194,7 @@ def main():
     OUT.mkdir(parents=True, exist_ok=True)
     print(f"painting {len(todo)} walls with {MODEL}, {a.workers} at a time", flush=True)
     with ThreadPoolExecutor(a.workers) as pool:
-        for line in pool.map(lambda i: paint(i, found[i], refs.get(i, ())), todo):
+        for line in pool.map(lambda i: safely(i, found[i], refs.get(i, ()), mapped), todo):
             print(line, flush=True)
 
 

@@ -32,7 +32,10 @@ From a terminal instead of the page: `.venv/bin/python drone.py takeoff`, `drone
 .venv/bin/python build_real_world.py aberdeen             # the real one; restart the simulator to see it
 ```
 
-The same inputs always give the same files, byte for byte. Downloads are kept in `cache/`.
+On the same machine with the same fonts, the same inputs always give the same files, byte for byte. Signs use
+macOS's Helvetica; elsewhere the build warns and uses Pillow's font, so signs differ. Downloads are kept in `cache/`.
+Extra outlines come from `cache/overture_buildings.geojson`; if it is missing the build says how to download it with
+`overturemaps`, or add `--no-traced`.
 Another place: add `places/<name>.json` with at least a `centre`, or give a latitude and longitude on the command line.
 
 ## What is where
@@ -50,12 +53,17 @@ Another place: add `places/<name>.json` with at least a `centre`, or give a lati
 | `drone.py` | Flying from the command line |
 | `preview_world.py` | Renders pictures of a built world without starting the autopilot |
 | `ai_walls.py` | Paints each surveyed building's front wall with OpenAI's Astra model from our written survey notes (no Google images sent); pictures in `textures/ai/` |
-| `tests/` | Quick checks: `.venv/bin/python -m unittest discover tests` |
+| `tests/` | Quick checks: `.venv/bin/python -m unittest discover tests`; lint with `uvx ruff check .` |
 
 ## Setting up on a new Mac
 
-1. PX4: clone `PX4-Autopilot` into this folder and build `make px4_sitl` once (it is not kept in this repository).
-2. Gazebo and OpenCV from Homebrew: `gz-sim8`, `gz-transport13`, `gz-msgs10`, `opencv`.
+Made and tested on an Apple Silicon Mac (macOS, Homebrew in `/opt/homebrew`). Linux should work for the world builder
+and steering page; the start scripts and the camera viewer have not been tried there.
+
+1. PX4 v1.18.0: clone it into this folder (`git clone --branch v1.18.0 --recursive https://github.com/PX4/PX4-Autopilot.git`)
+   and build `make px4_sitl` once (it is not kept in this repository). With OpenCV 5, PX4's optical-flow Gazebo plugin
+   does not build: comment out `add_subdirectory(optical_flow)` in `src/modules/simulation/gz_plugins/CMakeLists.txt`.
+2. Gazebo Harmonic and OpenCV from Homebrew: `gz-sim8`, `gz-transport13`, `gz-msgs10`, `opencv`.
 3. `.venv` (world builder, steering): `uv venv .venv && uv pip install --python .venv/bin/python -r requirements.txt`,
    then `.venv/bin/python -m playwright install chromium`.
 4. `.camvenv` (cameras): a virtual environment made with `--system-site-packages` from Homebrew's Python, so it can see
@@ -65,18 +73,25 @@ Another place: add `places/<name>.json` with at least a `centre`, or give a lati
 
 The steering page needs three autopilot settings changed while it runs (`COM_RC_IN_MODE`, `NAV_DLL_ACT`,
 `COM_RCL_EXCEPT`), which switch off "lost the pilot's controls" protection. `steer.py` remembers the old values and puts
-them back when it closes, unless the drone is in the air. Every simulator start resets them. Do not copy these
+them back when it closes, unless the drone is in the air. The autopilot keeps its settings between starts, so the start
+script sets `NAV_DLL_ACT` and `COM_RCL_EXCEPT` afresh every time, and `steer.py` puts `COM_RC_IN_MODE` (and the two
+landing settings its empty-battery landing uses) back to PX4's defaults when it connects to a drone on the ground.
+`stop_all.sh` waits for `steer.py` to finish putting things back before it stops the autopilot. Do not copy these
 settings to a real aircraft.
 
-The page only answers requests from this computer (`localhost:8091`); other websites cannot send it commands.
+The page only answers requests from this computer (`localhost:8091`, and the camera on `localhost:8090`); other
+websites cannot send it commands, read its readings or load the Google Maps key, and a browser that does not say where
+a request comes from is refused the key. The key itself is in `.google_maps_key` (never committed). It has to reach the
+browser, so in Google Cloud restrict it to the `http://localhost:8091/*` referrer and to the Maps JavaScript and Map
+Tiles APIs, and set a budget alert.
 
 ## Data and what may be shared
 
 | Data | From | Terms |
 | --- | --- | --- |
 | Building outlines, street names | © OpenStreetMap contributors | ODbL: share with credit |
-| Extra outlines | Overture Maps / Microsoft ML Buildings | ODbL / CDLA: share with credit |
-| Ground heights | Mapzen terrain tiles on AWS | Open, with credit |
+| Extra outlines | Overture Maps buildings (including Microsoft ML Buildings) | ODbL: share with credit |
+| Ground heights | Mapzen terrain tiles on AWS | Open, with credit to their sources: see [Tilezen's attribution list](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | Aerial photo | Esri World Imagery | **Private use only. Do not publish the built world or pictures of it** |
 | Street View screenshots (`survey/shots`) | Google | **Private study only. Never commit or publish** |
 

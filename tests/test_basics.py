@@ -2,9 +2,15 @@
 
     .venv/bin/python -m unittest discover tests
 """
+import functools
+import hashlib
+import json
 import sys
+import tempfile
 import unittest
+import zlib
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 from shapely.geometry import box
@@ -108,9 +114,6 @@ class Building(unittest.TestCase):
         self.assertEqual(len(solids), 1)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class BatteryLife(unittest.TestCase):
     """The pack drains with flight time and effort, as a 4S 5000 mAh X500 battery would."""
@@ -145,10 +148,165 @@ class KeepInside(unittest.TestCase):
         import steer
         out = dict(east=0.0, north=-(steer.EDGE_STOP + 5), heading=180.0)       # past the south edge, facing south
         f, r = steer.keep_inside(1.0, 0.0, out)
-        self.assertAlmostEqual(f, 0.0); self.assertAlmostEqual(r, 0.0)            # forward (further south): stopped
+        self.assertAlmostEqual(f, 0.0)                                       # forward (further south): stopped
+        self.assertAlmostEqual(r, 0.0)
         f, r = steer.keep_inside(-1.0, 0.0, out)
-        self.assertAlmostEqual(f, -1.0); self.assertAlmostEqual(r, 0.0)           # back (north, inwards): allowed
+        self.assertAlmostEqual(f, -1.0)                                       # back (north, inwards): allowed
+        self.assertAlmostEqual(r, 0.0)
         f, r = steer.keep_inside(0.0, 1.0, out)
-        self.assertAlmostEqual(f, 0.0); self.assertAlmostEqual(r, 1.0)            # sideways along the edge: allowed
+        self.assertAlmostEqual(f, 0.0)                                        # sideways along the edge: allowed
+        self.assertAlmostEqual(r, 1.0)
         f, r = steer.keep_inside(1.0, 0.0, dict(east=0.0, north=0.0, heading=180.0))
         self.assertAlmostEqual(f, 1.0)                                            # in the middle: untouched
+
+
+class Survey(dict):
+    """A survey record seen standing, with a wall colour: one buildings.py uses."""
+    def __init__(self, **more):
+        super().__init__(id=1, seen=True, standing="yes", confidence="high", wall=[150, 84, 62], **more)
+
+
+class WallHeight(unittest.TestCase):
+    """ai_walls.py asks for a wall picture exactly as tall as the one buildings.py puts on the building."""
+    CASES = [  # (tags, area in square metres, survey record)
+        ({"building": "house"}, 80, Survey(storeys=3, height_m=9.0, roof="flat")),
+        ({"building": "house"}, 80, Survey(storeys=2, roof="gabled")),
+        ({"building": "house"}, 80, Survey(storeys=2)),                      # roof not seen: the map's guess stands
+        ({"building": "yes"}, 120, Survey()),                                # no storeys: the map's default
+        ({"building": "apartments", "building:levels": "5"}, 400, Survey(roof="hipped")),
+        ({"building": "yes"}, 1500, Survey(roof="gabled", storeys=1)),      # too big for a pitched roof
+        ({"building": "retail"}, 900, Survey(storeys=1, height_m=6.0)),      # a shop keeps the map's size
+        ({"name": "Asda", "building": "retail"}, 7000, Survey(roof="flat")),  # a painted shop front
+        ({"building": "house"}, 80, Survey(storeys="three", height_m=None)),
+        ({"building": "house"}, 80, {"id": 1, "seen": False, "storeys": 4}),  # not usable: the map alone
+    ]
+
+    def test_ai_walls_agrees_with_the_builder(self):
+        import ai_walls
+        place = ai_walls.PLACE
+        for tags, area, rec in self.CASES:
+            poly = box(0, 0, area / 10, 10)
+            builder = buildings.Builder(lambda e, n: np.zeros(np.shape(e)), 0.0, None, {}, place)
+            p = builder.plan({"id": 1}, tags, buildings.tidy_record(rec), poly, zlib.crc32(b"1"), -1.0, 0.0)
+            made = (buildings.wall_top(p.height, p.pitched), not p.pitched)
+            self.assertEqual(ai_walls.wall_height(rec, {"1": (tags, poly.area)}), made, (tags, area, rec))
+
+    def test_a_flat_roof_adds_the_parapet(self):
+        tall, flat = buildings.front_wall_size(1, {"building": "house"}, Survey(height_m=9.0, roof="flat"), 80, buildings.load_place(None))
+        self.assertTrue(flat)
+        self.assertAlmostEqual(tall, 9.0 + buildings.PARAPET)
+
+
+class PaintedWalls(unittest.TestCase):
+    def test_a_picture_without_its_notes_is_left_out(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(buildings, "AI_WALLS", Path(folder)):
+            (Path(folder) / "1.jpg").write_bytes(b"")
+            poly = box(0, 0, 10, 8)
+            ring = np.asarray(poly.exterior.coords)
+            outline = {"id": 1, "tags": {"building": "house"}, "e": ring[:, 0], "n": ring[:, 1], "poly": poly}
+            photo = lambda e, n: np.column_stack([np.asarray(e) / 100 + 0.5, np.asarray(n) / 100 + 0.5])
+            with mock.patch("builtins.print"):
+                _, _, solids, counts = buildings.make([outline], lambda e, n: np.zeros(np.shape(e)), 0.0, photo,
+                                                      {"buildings": {"1": Survey(roof="flat")}}, buildings.load_place(None))
+        self.assertNotIn("painted walls", counts)
+        self.assertEqual(len(solids), 1)
+
+
+class MapCache(unittest.TestCase):
+    """A map answer is kept under the question alone, so it is found again whichever server gave it."""
+
+    def test_both_servers_file_it_alike(self):
+        import build_real_world as brw
+        keys = []
+
+        def get(url, data, key=None, **_):
+            keys.append(key)
+            if len(keys) == 1:
+                raise OSError("busy")                 # the first server is busy: the second answers
+            return json.dumps({"elements": [1]}).encode()
+        with mock.patch.object(brw, "get", get), mock.patch.object(brw.time, "sleep"), mock.patch("builtins.print"):
+            self.assertEqual(brw.ask_map("[out:json];way(1);"), [1])
+        self.assertEqual(len(keys), 2)
+        self.assertEqual(keys[0], keys[1])
+
+    def test_an_older_copy_is_still_read(self):
+        import build_real_world as brw
+        query = "[out:json];way(2);"
+        data = brw.urllib.parse.urlencode({"data": query}).encode()
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(brw, "CACHE", Path(folder)), \
+                mock.patch.object(brw.urllib.request, "urlopen", side_effect=AssertionError("no downloads in tests")):
+            (Path(folder) / hashlib.sha1(brw.MAP_SERVERS[0].encode() + data).hexdigest()).write_text(json.dumps({"elements": [7]}))
+            self.assertEqual(brw.ask_map(query), [7])
+
+
+class Message:
+    """A stand-in for a pymavlink message."""
+    def __init__(self, kind, system=1, component=1, **fields):
+        self.kind, self.src = kind, (system, component)
+        self.__dict__.update(fields)
+
+    def get_type(self):
+        return self.kind
+
+    def get_srcSystem(self):
+        return self.src[0]
+
+    def get_srcComponent(self):
+        return self.src[1]
+
+
+class Link:
+    """A stand-in for a MAVLink connection that hands out the given messages, then nothing."""
+    def __init__(self, messages):
+        self.messages, self.target_system, self.target_component = list(messages), 1, 1
+
+    def recv_match(self, type=None, blocking=True, timeout=None):
+        while self.messages:
+            m = self.messages.pop(0)
+            if type is None or m.get_type() == type:
+                return m
+        return None
+
+
+class Heartbeats(unittest.TestCase):
+    """drone.py reads the autopilot's own heartbeat, not steer.py's ground station's or another component's."""
+
+    def setUp(self):
+        import drone
+        from pymavlink import mavutil
+        self.drone, self.mav = drone, mavutil.mavlink
+        armed = self.mav.MAV_MODE_FLAG_SAFETY_ARMED | self.mav.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED
+        self.flying = Message("HEARTBEAT", type=self.mav.MAV_TYPE_QUADROTOR, autopilot=self.mav.MAV_AUTOPILOT_PX4, base_mode=armed,
+                              custom_mode=4 << 16 | 3 << 24, system_status=4)
+        self.ground_station = Message("HEARTBEAT", 255, 0, type=self.mav.MAV_TYPE_GCS, autopilot=self.mav.MAV_AUTOPILOT_INVALID,
+                                      base_mode=0, custom_mode=0, system_status=0)
+        self.camera = Message("HEARTBEAT", 1, 100, type=self.mav.MAV_TYPE_CAMERA, autopilot=self.mav.MAV_AUTOPILOT_INVALID,
+                              base_mode=0, custom_mode=0, system_status=0)
+
+    def test_read_keeps_the_autopilots(self):
+        seen = self.drone.read(Link([self.flying, self.ground_station, self.camera]), seconds=0.05)
+        self.assertIs(seen["HEARTBEAT"], self.flying)
+
+    def test_status_says_flying(self):
+        quick = functools.partial(self.drone.read, seconds=0.05)
+        with mock.patch.object(self.drone, "read", quick):
+            self.assertIn("motors running", self.drone.describe(Link([self.flying, self.ground_station, self.camera])))
+
+    def test_connect_waits_for_the_autopilot(self):
+        link = Link([self.ground_station, self.camera, Message("HEARTBEAT", 1, 1, type=self.mav.MAV_TYPE_QUADROTOR,
+                                                               autopilot=self.mav.MAV_AUTOPILOT_PX4, base_mode=0, custom_mode=0, system_status=3)])
+        link.target_system = link.target_component = 0
+        with mock.patch.object(self.drone.mavutil, "mavlink_connection", return_value=link):
+            self.assertIs(self.drone.connect(), link)
+        self.assertEqual((link.target_system, link.target_component), (1, 1))
+
+    def test_a_position_from_another_system_is_ignored(self):
+        other = Message("GLOBAL_POSITION_INT", 2, 1, lat=0, lon=0, relative_alt=0, alt=0)
+        mine = Message("GLOBAL_POSITION_INT", 1, 1, lat=int(57.1553e7), lon=int(-2.078e7), relative_alt=30000, alt=40000)
+        east, north, rel, _ = self.drone.place(Link([other, mine]))
+        self.assertAlmostEqual(rel, 30.0)
+        self.assertLess(abs(east) + abs(north), 1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()

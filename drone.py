@@ -11,7 +11,7 @@
     .venv/bin/python drone.py land                land where it is
     .venv/bin/python drone.py break gps           make the autopilot lose GPS
     .venv/bin/python drone.py fix gps             give GPS back
-    .venv/bin/python drone.py battery 6           make the battery run down to 6 % (takes under a minute)
+    .venv/bin/python drone.py battery             how to test a low battery (steer.py is the drone's battery now)
     .venv/bin/python drone.py set NAME VALUE      change an autopilot setting, e.g. set NAV_RCL_ACT 2
     .venv/bin/python drone.py get NAME            read an autopilot setting
 
@@ -27,6 +27,15 @@ from pymavlink import mavutil
 
 import geo
 
+BATTERY = """The drone's battery is steer.py's (battery.py); the simulator's own is off (SIM_BAT_DRAIN=0).
+To test a low battery, give steer.py a part-empty pack, e.g. 18 %, with the drone on the ground:
+    pkill -f '[Pp]ython[0-9.]* ([^ ]*/)?steer\\.py'      stop the running one (or Ctrl-C in its terminal)
+    BATTERY_START=0.18 .venv/bin/python steer.py          add BATTERY_FAST=5 to drain five times faster
+then take off and run: drone.py watch 120
+A full pack again: the page's FIT A FULL BATTERY with the drone on the ground, or start steer.py again without BATTERY_START."""
+NEEDS = {"goto": 3, "square": 2, "set": 2, "get": 1, "break": 1, "fix": 1,       # how many values each command needs
+         "forward": 1, "back": 1, "left": 1, "right": 1, "up": 1, "down": 1, "turn": 1}
+
 HERE_MAP = geo.centre_of("aberdeen")     # latitude and longitude to metres from the world's centre
 BIN = Path(__file__).parent / "PX4-Autopilot/build/px4_sitl_default/bin"
 
@@ -40,19 +49,42 @@ def px4(tool, *args):
         return "(the autopilot did not answer in 15 seconds: is the simulator running?)"
 
 
+def from_autopilot(link, m):
+    """True for a message from the autopilot itself. Others share the link: steer.py's ground-station heartbeat, the
+    battery steer.py speaks as, the camera. Their heartbeats would make the drone look parked (mode 0, motors off)."""
+    if m.get_type() == "HEARTBEAT":
+        return (m.type != mavutil.mavlink.MAV_TYPE_GCS and m.autopilot != mavutil.mavlink.MAV_AUTOPILOT_INVALID
+                and (m.get_srcSystem(), m.get_srcComponent()) == (link.target_system, link.target_component))
+    return m.get_srcSystem() == link.target_system
+
+
 def connect():
     link = mavutil.mavlink_connection("udpin:127.0.0.1:14540")
-    if link.wait_heartbeat(timeout=15) is None:
-        sys.exit("No drone heard. Start the simulator first: ./run_gazebo_world.sh aberdeen")
-    return link
+    end = time.time() + 15
+    while time.time() < end:                          # the first heartbeat may be another program's: wait for the autopilot's
+        m = link.recv_match(type="HEARTBEAT", blocking=True, timeout=1)
+        if m is not None and m.type != mavutil.mavlink.MAV_TYPE_GCS and m.autopilot != mavutil.mavlink.MAV_AUTOPILOT_INVALID:
+            link.target_system, link.target_component = m.get_srcSystem(), m.get_srcComponent()
+            return link
+    sys.exit("No drone heard. Start the simulator first: ./run_gazebo_world.sh aberdeen")
+
+
+def latest(link, kind, timeout=5):
+    """The next report of this kind from the autopilot, or None after timeout seconds."""
+    end = time.time() + timeout
+    while time.time() < end:
+        m = link.recv_match(type=kind, blocking=True, timeout=max(0.01, end - time.time()))
+        if m is not None and from_autopilot(link, m):
+            return m
+    return None
 
 
 def read(link, seconds=2.5):
-    """Collects the latest of each kind of report the drone sends."""
+    """Collects the latest of each kind of report the autopilot sends."""
     seen, end = {}, time.time() + seconds
     while time.time() < end:
         m = link.recv_match(blocking=True, timeout=0.5)
-        if m is not None:
+        if m is not None and from_autopilot(link, m):
             seen[m.get_type()] = m
     return seen
 
@@ -78,7 +110,7 @@ def describe(link):
 
 
 def place(link):
-    p = link.recv_match(type="GLOBAL_POSITION_INT", blocking=True, timeout=5)
+    p = latest(link, "GLOBAL_POSITION_INT")
     if p is None:
         sys.exit("The drone is not reporting a position, so it cannot be sent anywhere.")
     return *HERE_MAP.metres(p.lat / 1e7, p.lon / 1e7), p.relative_alt / 1000.0, p.alt / 1000.0
@@ -86,7 +118,7 @@ def place(link):
 
 def facing(link):
     """The way the drone faces, in radians (0 = north, clockwise)."""
-    m = link.recv_match(type="ATTITUDE", blocking=True, timeout=5)
+    m = latest(link, "ATTITUDE")
     if m is None:
         sys.exit("The drone is not answering. Is the simulator running?")
     return m.yaw
@@ -108,8 +140,9 @@ def goto(link, east, north, height, limit=180, heading=float("nan"), near=2.0):
 
 
 def main():
-    if len(sys.argv) < 2:
-        sys.exit(__doc__)
+    if len(sys.argv) < 2 or len(sys.argv) - 2 < NEEDS.get(sys.argv[1], 0):
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
     cmd, args = sys.argv[1], sys.argv[2:]
     if cmd == "status":
         print(describe(connect()))
@@ -160,14 +193,14 @@ def main():
         px4("param", "set", "EKF2_GPS_CTRL", 0 if cmd == "break" else 7)
         print("GPS is now ignored by the autopilot" if cmd == "break" else "GPS is in use again")
     elif cmd == "battery":
-        print(px4("param", "set", "SIM_BAT_MIN_PCT", args[0]).splitlines()[-1])
-        print("The battery now runs down to that level while the motors are running. Use: drone.py watch 90")
+        print(BATTERY)
     elif cmd == "set":
         print(px4("param", "set", args[0], args[1]).splitlines()[-1])
     elif cmd == "get":
         print(px4("param", "show", "-q", args[0]).splitlines()[-1])
     else:
-        sys.exit(__doc__)
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
 
 
 if __name__ == "__main__":

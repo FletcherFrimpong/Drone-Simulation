@@ -3,9 +3,11 @@
 # Then open http://localhost:8091 in a browser and fly.   ./start_all.sh          (add  --window  for Gazebo's own 3D window)
 # Stop everything with ./stop_all.sh
 cd "$(dirname "$0")" || exit 1
-./stop_all.sh >/dev/null 2>&1
+./stop_all.sh >/dev/null 2>&1 || { echo "the old simulator would not stop: see ./stop_sim.sh"; exit 1; }
 echo "starting PX4 + Gazebo (about a minute)..."
-(nohup caffeinate -i ./run_gazebo_world.sh aberdeen > gz_world.log 2>&1 &)
+rm -f gz_world.log                   # so the wait below cannot find the last run's "Ready for takeoff"
+AWAKE=""; command -v caffeinate >/dev/null && AWAKE="caffeinate -i"     # keeps a Mac from sleeping mid-flight
+(nohup $AWAKE ./run_gazebo_world.sh aberdeen > gz_world.log 2>&1 &)
 i=0
 until grep -q "Ready for takeoff" gz_world.log 2>/dev/null; do
   i=$((i + 1)); [ $i -gt 120 ] && { echo "PX4 did not get ready: see gz_world.log"; exit 1; }; sleep 2

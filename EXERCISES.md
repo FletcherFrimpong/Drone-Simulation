@@ -10,9 +10,12 @@ grass behind the esplanade. Height is measured from the take-off spot.
 
 ## Start and stop
 
-    ./run_gazebo_world.sh aberdeen &       start the simulator (wait about a minute)
+    ./start_all.sh                         start the simulator, the cameras and steer.py (about a minute)
     ./open_gazebo_window.sh &              open the 3D window (it may open behind other windows)
-    ./stop_sim.sh                          stop everything
+    ./stop_all.sh                          stop everything
+
+steer.py is the drone's battery (see the top of `steer.py`). Started on its own with
+`./run_gazebo_world.sh aberdeen &`, the simulator flies too, but the battery stays at 100 %.
 
     ./look.sh                              bring the window forward and follow the drone closely
     ./look.sh far                          the same, from 25 m back, to see the surroundings
@@ -42,9 +45,9 @@ later in this guide is the autopilot changing mode, by your order or by its own 
 
 Watch the height settle at 2.5 m and the tilt stay near 0. Tested: hovered at 2.4 to 2.5 m.
 
-Question: the battery falls from 100 % towards 50 % in the first half minute and then stops.
-Why does it stop? (The simulator's battery is set to drain only to a floor. Exercise 7 moves
-that floor.)
+Question: the battery falls about 5 % a minute while it hovers, and faster while it climbs.
+How long could it hover from full? (`battery.py` works it out from the current the motors
+draw; exercise 7 runs it down.)
 
 ## 3. Fly to a point
 
@@ -65,8 +68,8 @@ Try: `d goto 100 0 5`. The promenade and sea wall are solid. What height clears 
 
 Tested: each side took 10 s; corners were reached within 2 m.
 
-Question: the tool counts a corner as reached within 2 m. Open `drone.py`, find `< 2.0` in
-the `goto` function, change it to `< 0.3`, and fly the square again. What changes, and why
+Question: the tool counts a corner as reached within 2 m. Open `drone.py`, find `near=2.0` in
+the first line of the `goto` function, change it to `near=0.3`, and fly the square again. What changes, and why
 would a real survey flight care?
 
 ## 5. Come home
@@ -110,18 +113,26 @@ found.
 
 ## 7. Run the battery down
 
+steer.py's battery starts part-empty when told to. With the drone on the ground:
+
+    pkill -f '[Pp]ython[0-9.]* ([^ ]*/)?steer\.py'      stop the running steer.py
+    BATTERY_START=0.18 .venv/bin/python steer.py &      start it again with 18 % left
     d takeoff
     d goto 100 0 30
-    d battery 6
-    d watch 90
-    d set SIM_BAT_MIN_PCT 50          afterwards, put the floor back
+    d watch 120
 
-Tested: the battery fell to 7 %, the mode changed to RTL by itself, and the drone flew home
-and landed.
+At 15 % the page warns; at 7 % the autopilot flies home by itself; at 5 % it lands where it
+is. Add `BATTERY_FAST=5` before `.venv/bin/python` to drain five times faster. `d battery`
+prints these steps. Afterwards fit a full pack: FIT A FULL BATTERY on the page with the
+drone on the ground, or start steer.py again without `BATTERY_START`.
 
-Learn: three thresholds decide this. Read them with `d get BAT_LOW_THR`, `d get BAT_CRIT_THR`
-and `d get COM_LOW_BAT_ACT`. Tested values here: 0.15, 0.07 and 3 (3 means: return home at
-the critical level, land at once at the emergency level).
+Tested on 14 Dec 2026 with the simulator's old battery: at 7 % the mode changed to RTL by
+itself, and the drone flew home and landed. Not yet tested with steer.py's battery.
+
+Learn: four settings decide this. Read them with `d get BAT_LOW_THR`, `d get BAT_CRIT_THR`,
+`d get BAT_EMERGEN_THR` and `d get COM_LOW_BAT_ACT`. `run_gazebo_world.sh` sets them to 0.15, 0.07,
+0.05 and 3 (3 means: return home at the critical level, land at once at the emergency level).
+steer.py adds what PX4 has no setting for: a fast descent at 2 % and the motors stopping at 0 %.
 
 Question: the drone was 280 m from home at 7 %. Would it always get back? What would you
 change for a patrol over the sea?

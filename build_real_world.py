@@ -54,13 +54,15 @@ CREDITS = ("Ground heights: Mapzen/AWS terrain tiles. Aerial photo: Esri World I
 
 # ------------------------------------------------------------------ downloading
 
-def get(url, data=None, timeout=60, good=None):
+def get(url, data=None, timeout=60, good=None, key=None, old_keys=()):
     """Downloads once and keeps a copy in cache/, so building again is quick and does not load the free servers.
-    good(body) says whether an answer is usable: a bad one (an error page, a busy notice) raises and is never kept."""
+    good(body) says whether an answer is usable: a bad one (an error page, a busy notice) raises and is never kept.
+    key: what the copy is filed under, if not the address and data. old_keys: where an older copy may be, read only."""
     CACHE.mkdir(exist_ok=True)
-    kept = CACHE / hashlib.sha1(url.encode() + (data or b"")).hexdigest()
-    if kept.exists():
-        return kept.read_bytes()
+    kept = CACHE / hashlib.sha1(key or url.encode() + (data or b"")).hexdigest()
+    for copy in [kept] + [CACHE / hashlib.sha1(k).hexdigest() for k in old_keys]:
+        if copy.exists():
+            return copy.read_bytes()
     with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=AGENT), timeout=timeout) as r:
         body = r.read()
     if not body or (good and not good(body)):
@@ -77,12 +79,19 @@ def map_answer(body):
     return "elements" in answer and "remark" not in answer
 
 
+def map_key(query):
+    return b"overpass " + query.encode()
+
+
 def ask_map(query, timeout=120):
-    """Asks OpenStreetMap's Overpass servers, each in turn as they are often busy. Returns the list found, or None."""
+    """Asks OpenStreetMap's Overpass servers, each in turn as they are often busy. Returns the list found, or None.
+    The answer is kept under the question alone, so the next build reuses it whichever server gave it."""
+    data = urllib.parse.urlencode({"data": query}).encode()
     for attempt in range(6):
         try:
             server = MAP_SERVERS[attempt % len(MAP_SERVERS)]
-            return json.loads(get(server, urllib.parse.urlencode({"data": query}).encode(), timeout=timeout, good=map_answer))["elements"]
+            return json.loads(get(server, data, timeout=timeout, good=map_answer, key=map_key(query),
+                                  old_keys=[s.encode() + data for s in MAP_SERVERS]))["elements"]   # copies kept before 26 Dec 2026
         except Exception as e:                        # any failure here means the same thing: try the next server
             print("  map server busy, trying again:", repr(e)[:80], flush=True)
             time.sleep(4)
@@ -413,6 +422,7 @@ def arguments():
     p.add_argument("lat", nargs="?", type=float, help="centre latitude, if the place has no file in places/")
     p.add_argument("lon", nargs="?", type=float, help="centre longitude")
     p.add_argument("--place", help="which places/<place>.json to use (default: the name, without a trailing _preview)")
+    p.add_argument("--no-traced", action="store_true", help="build without the place's machine-traced outlines (Overture Maps)")
     a = p.parse_args()
     if not re.fullmatch(r"[a-z0-9_]+", a.name):
         p.error("NAME may only have small letters, digits and _")
@@ -432,6 +442,11 @@ def main():
     (lat_s, _), (lat_n, _) = flat.latlon(0.0, -HALF), flat.latlon(0.0, HALF)
     (_, lon_w), (_, lon_e) = flat.latlon(-HALF, 0.0), flat.latlon(HALF, 0.0)
     bounds = ((lat_s, lat_n), (lon_w, lon_e))
+    traced = HERE / place["traced_outlines"] if place.get("traced_outlines") and not a.no_traced else None
+    if traced and not traced.exists():                # checked first: without them the world would quietly lack buildings
+        sys.exit(f"{place_file.name} uses traced outlines from {place['traced_outlines']}, which is not here. Get it with:\n"
+                 f"  .venv/bin/overturemaps download --bbox {lon_w:.5f},{lat_s:.5f},{lon_e:.5f},{lat_n:.5f} -f geojson -t building"
+                 f" -o {place['traced_outlines']}\nor build without them: add --no-traced")
 
     print("ground heights ...", flush=True)
     ground = ground_heights(flat, bounds)
@@ -448,8 +463,7 @@ def main():
         print("  the map has no buildings here", flush=True)
     edge = box(-HALF + 5, -HALF + 5, HALF - 5, HALF - 5)
     outlines = mapped_outlines(found, flat, edge)
-    traced = HERE / place["traced_outlines"] if place.get("traced_outlines") else None
-    if traced and traced.exists():
+    if traced:
         outlines += traced_outlines(traced, outlines, flat, edge)
     (CACHE / f"{a.name}_outlines.json").write_text(json.dumps(
         [{"id": o["id"], "tags": o["tags"], "ring": np.round(np.column_stack([o["e"], o["n"]]), 2).tolist()} for o in outlines]))

@@ -3,7 +3,7 @@
     .venv/bin/python record_film.py OUT.mp4 [--still OUT.png] [--max SECONDS] [--until-landed]
 
 The browser draws the page at 1920x1080; every frame it paints comes over Chrome's screencast and is written at a
-steady 30 frames a second to ffmpeg (H.264, the format LinkedIn takes). With --until-landed it stops a few seconds after
+steady 30 frames a second to ffmpeg (H.264, a format social sites accept). With --until-landed it stops a few seconds after
 the drone has flown and landed. It never sends the drone anything: the page's commands are blocked.
 """
 import asyncio
@@ -88,4 +88,7 @@ async def main():
 
 
 if __name__ == "__main__":
+    if len(sys.argv) < 2 or sys.argv[1].startswith("--"):
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
     asyncio.run(main())
