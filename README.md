@@ -5,6 +5,24 @@ data. You fly it from a web page with the keyboard or a game controller.
 Around that square, plain flat ground at sea level reaches 10 km from the centre, so in the page's "Real city" view
 you can fly anywhere over Google's 3D Aberdeen in that range.
 
+![The cockpit flying over Aberdeen's Beach Ballroom in the Real city view](docs/media/tour-preview.gif)
+
+**Watch the tour:** [the beach tour at 4× speed (2 min 21 s)](https://github.com/FletcherFrimpong/aberdeen-drone-sim/releases/download/v1.0/aberdeen-drone-tour-4x.mp4)
+or [the whole flight in real time (9 min 26 s)](https://github.com/FletcherFrimpong/aberdeen-drone-sim/releases/download/v1.0/aberdeen-drone-tour-full.mp4).
+The page's tour pilot flies it, moving the on-screen sticks the way a person would: type `startTour()` in the
+browser's console on the steering page, and any key or drag hands control back to you.
+
+| Beach Ballroom | Codona's | Broad Hill |
+| --- | --- | --- |
+| ![Hovering over the Beach Ballroom](docs/media/beach-ballroom.jpg) | ![Passing Codona's big wheel](docs/media/codonas.jpg) | ![Over Broad Hill](docs/media/broad-hill.jpg) |
+
+### How it works
+
+![PX4 autopilot, Gazebo physics, the steer.py ground station, the browser cockpit and Google's 3D city](docs/media/how-it-works.jpg)
+
+The pictures show the "Real city" view (3D city © Google). The cockpit's small aerial map is blanked out in them,
+because that photo (Esri World Imagery) may only be used privately.
+
 ## Fly it
 
 ```sh
