@@ -12,3 +12,5 @@ fast-simplification==0.2.0   # make_drone_model.py: trimesh's simplify_quadric_d
 pycollada==0.9.3   # make_drone_model.py: trimesh reads PX4's .dae meshes with it
 imageio-ffmpeg==0.8.2   # record_film.py: an ffmpeg to write the MP4
 pyproj==3.7.2   # only used once, to check geo.py against a reference
+mapbox-earcut==2.1.0   # trimesh needs it to triangulate building walls and roofs
+scipy==1.17.1   # trimesh uses it for mesh graph work (it falls back without, more slowly)
