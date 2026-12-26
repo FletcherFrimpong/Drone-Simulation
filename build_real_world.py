@@ -11,7 +11,7 @@ What goes in:
 - ground shape:  Mapzen/AWS "terrarium" elevation tiles
 - ground colour: Esri World Imagery aerial photo, laid over the ground shape and over every roof
 - buildings:     OpenStreetMap outlines (Overpass API), plus machine-traced outlines from Overture Maps where the map has
-                 none, made into buildings by buildings.py and coloured from the Street View survey notes in survey/out
+                 none, made into buildings by buildings.py and coloured from the map's tags and places/<name>.json
 The ground and buildings are solid: the drone can land on them and crash into them.
 The sea is flat ground painted with the aerial photo; there is no moving water.
 The files are written into PX4's own simulation folders (models/<name>_place and worlds/<name>.sdf).

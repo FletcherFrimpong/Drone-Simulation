@@ -167,7 +167,7 @@ class Survey(dict):
 
 
 class WallHeight(unittest.TestCase):
-    """ai_walls.py asks for a wall picture exactly as tall as the one buildings.py puts on the building."""
+    """front_wall_size() (the size a painted wall picture must be) agrees with the wall the builder puts up."""
     CASES = [  # (tags, area in square metres, survey record)
         ({"building": "house"}, 80, Survey(storeys=3, height_m=9.0, roof="flat")),
         ({"building": "house"}, 80, Survey(storeys=2, roof="gabled")),
@@ -181,15 +181,14 @@ class WallHeight(unittest.TestCase):
         ({"building": "house"}, 80, {"id": 1, "seen": False, "storeys": 4}),  # not usable: the map alone
     ]
 
-    def test_ai_walls_agrees_with_the_builder(self):
-        import ai_walls
-        place = ai_walls.PLACE
+    def test_the_wall_size_agrees_with_the_builder(self):
+        place = buildings.load_place(None)
         for tags, area, rec in self.CASES:
             poly = box(0, 0, area / 10, 10)
             builder = buildings.Builder(lambda e, n: np.zeros(np.shape(e)), 0.0, None, {}, place)
             p = builder.plan({"id": 1}, tags, buildings.tidy_record(rec), poly, zlib.crc32(b"1"), -1.0, 0.0)
             made = (buildings.wall_top(p.height, p.pitched), not p.pitched)
-            self.assertEqual(ai_walls.wall_height(rec, {"1": (tags, poly.area)}), made, (tags, area, rec))
+            self.assertEqual(buildings.front_wall_size(1, tags, rec, poly.area, place), made, (tags, area, rec))
 
     def test_a_flat_roof_adds_the_parapet(self):
         tall, flat = buildings.front_wall_size(1, {"building": "house"}, Survey(height_m=9.0, roof="flat"), 80, buildings.load_place(None))

@@ -1,7 +1,7 @@
 # Drone simulator: Aberdeen beach
 
 A PX4 autopilot flying a quadcopter in Gazebo, in a 1.4 km square 3D copy of Aberdeen beach built from open map
-data and coloured from a Street View survey. You fly it from a web page with the keyboard or a game controller.
+data. You fly it from a web page with the keyboard or a game controller.
 Around that square, plain flat ground at sea level reaches 10 km from the centre, so in the page's "Real city" view
 you can fly anywhere over Google's 3D Aberdeen in that range.
 
@@ -45,14 +45,11 @@ Another place: add `places/<name>.json` with at least a `centre`, or give a lati
 | `places/aberdeen.json` | Everything particular to Aberdeen: centre, street styles, shop fronts, sign colours, known heights |
 | `geo.py` | Latitude and longitude to metres from the centre and back (WGS84). Every program uses this one |
 | `build_real_world.py` | Downloads ground, aerial photo and outlines; writes the Gazebo model and world |
-| `buildings.py` | Turns outlines plus survey notes into walls, roofs and signs |
-| `survey/out/zone_*.json` | What was read off Street View for each building (colours, storeys, signs) |
-| `streetview.py` | Takes Street View screenshots for surveying (private study only) |
+| `buildings.py` | Turns outlines and their map tags into walls, roofs and signs |
 | `steer.py`, `steer_page.html`, `steer_page.js` | The steering page and the small web server behind it |
 | `camera_view.py` | Serves the drone camera and a smooth chase camera as pictures |
 | `drone.py` | Flying from the command line |
 | `preview_world.py` | Renders pictures of a built world without starting the autopilot |
-| `ai_walls.py` | Paints each surveyed building's front wall with OpenAI's Astra model from our written survey notes (no Google images sent); pictures in `textures/ai/` |
 | `tests/` | Quick checks: `.venv/bin/python -m unittest discover tests`; lint with `uvx ruff check .` |
 
 ## Setting up on a new Mac
@@ -93,17 +90,23 @@ Tiles APIs, and set a budget alert.
 | Extra outlines | Overture Maps buildings (including Microsoft ML Buildings) | ODbL: share with credit |
 | Ground heights | Mapzen terrain tiles on AWS | Open, with credit to their sources: see [Tilezen's attribution list](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
 | Aerial photo | Esri World Imagery | **Private use only. Do not publish the built world or pictures of it** |
-| Street View screenshots (`survey/shots`) | Google | **Private study only. Never commit or publish** |
+| "Real city" view | Google Maps Platform (Photorealistic 3D Maps) | Your own API key, under Google's terms |
 
-`.gitignore` keeps the aerial photo, the built world, the screenshots and any API key out of the repository. The survey
-notes (`survey/out`) are our own written observations and are kept.
+`.gitignore` keeps the aerial photo, the built world, downloads and any API key out of the repository. Nothing in this
+repository comes from Google's or Esri's imagery. A few style notes in `places/aberdeen.json` (shop-front colours, which
+buildings stand below street level) were written from looking at the area, including on Street View.
 
 ## Known limits
 
 - The flat map in `geo.py` is exact to about 6 cm at the edge of this world; it drifts beyond a few kilometres
   (6 m at 7 km), so a whole-city world needs tiles, each with its own centre.
-- Wall colours and windows the survey could not see are sensible guesses from the map's tags.
+- Wall colours, storeys and windows come from the map's tags and the place file, so they are sensible guesses, not
+  surveyed fact.
 - The sea is flat painted ground. There is no wind or weather.
 - Outside the 1.4 km square the ground is flat, at sea level, and nothing on it is solid: in the "Real city" view the
   drone flies through Google's buildings and hills there, and Gazebo's own camera shows plain green.
 - The edge guard warns at 9.5 km from the centre and stops at 9.8 km; the autopilot's fence holds the drone at 9.9 km.
+
+## Licence
+
+The code is under the MIT licence (`LICENSE`). The map data it downloads keeps its own terms: see `NOTICE`.

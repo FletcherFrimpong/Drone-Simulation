@@ -4,7 +4,6 @@
   "lat": 57.1553,
   "lon": -2.078
  },
- "survey": "survey/out",
  "traced_outlines": "cache/overture_buildings.geojson",
  "streets": {
   "Urquhart Road": "granite",

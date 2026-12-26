@@ -550,7 +550,7 @@ def wall_top(height, pitched):
 
 def front_wall_size(ident, tags, real, area, place):
     """(height in metres, flat roof?) of a building's front wall picture, as Builder.plan() decides them.
-    ai_walls.py asks for pictures of this height, so a painted wall fits the building it goes on."""
+    A painted wall picture must be this tall to fit the building it goes on."""
     real = tidy_record(real)
     style, levels, height, pitched = map_size(tags, area, zlib.crc32(str(ident).encode()), place)
     if front_spec(tags, ident, style, area, place):
@@ -620,7 +620,7 @@ class Plan:
         self.__dict__.update(facts)
 
 
-AI_WALLS = Path(__file__).parent / "textures" / "ai"   # front walls painted by ai_walls.py, one picture per building id
+AI_WALLS = Path(__file__).parent / "textures" / "ai"   # optional front-wall pictures, one per building id (not in this repository)
 AI_SIDE = 1024                                          # those pictures are cut to this width: enough for the camera, light on the GPU
 
 
