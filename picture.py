@@ -1,8 +1,12 @@
 """The team picture: one live list of everything on the map (our drone, the team's phones, their markers),
 shared with iTAK, ATAK and WinTAK in TAK's own language, Cursor-on-Target (CoT).
 
-    .venv/bin/python picture.py           # this Mac only: for trying it out
-    .venv/bin/python picture.py --lan     # also lets phones on the same Wi-Fi join (iTAK: TCP, this Mac's address, port 8088)
+    .venv/bin/python picture.py           # this Mac only (plain TCP on 127.0.0.1:8088): for trying it out
+    .venv/bin/python picture.py --lan     # also lets phones on the same Wi-Fi join, encrypted, on port 8089
+
+Phones join with a connection file from tak_certs.py (`.venv/bin/python tak_certs.py <name>`): AirDrop it to the
+iPhone and share it to iTAK. Each phone proves who it is with its own certificate, signed by the team's own
+certificate authority in certs/; a name listed in certs/revoked.txt (one per line) is turned away.
 
 How it works:
 - Every second it reads the drone from steer.py (http://127.0.0.1:8091/status) and sends it to every connected
@@ -14,12 +18,13 @@ How it works:
 Each thing on the map is an "entity" with an expiry time ("stale"): one that stops reporting disappears when it goes
 stale instead of hanging on the map. Nothing here moves the drone: it only reads steer.py.
 
-The connection is plain TCP, unencrypted, so use --lan only on a network you trust. For a team on mobile data, run a
-TAK server with encryption (OpenTAKServer) and connect to that instead (a later step).
+The plain port never leaves this Mac. For a team on mobile data, the same encrypted port needs to be reachable from
+the internet, or a TAK server on a small cloud machine (a later step).
 """
 import argparse
 import asyncio
 import json
+import ssl
 import time
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -36,6 +41,7 @@ DRONE_TYPE = "a-f-A-M-H-Q"               # CoT type: friendly, air, rotary-wing,
 DRONE_STALE = 10                          # seconds: if the drone stops reporting, phones grey it out this soon after
 MAX_EVENT = 64 * 1024                     # bytes: a CoT event bigger than this is not a position report; drop the client
 HTTP_HOSTS = {"127.0.0.1:8092", "localhost:8092"}
+CERTS = HERE / "certs"
 
 
 def geoid_height(place="aberdeen"):
@@ -161,7 +167,13 @@ class Picture:
 
     async def client(self, reader, writer):
         who = writer.get_extra_info("peername")
-        print(f"  TAK app joined from {who[0]}", flush=True)
+        person = phone_name(writer.get_extra_info("peercert"))
+        if person and person in revoked():
+            print(f"  turned away {person} ({who[0]}): their certificate is revoked", flush=True)
+            writer.close()
+            return
+        label = f"{person} ({who[0]})" if person else who[0]
+        print(f"  TAK app joined: {label}", flush=True)
         self.clients.add(writer)
         if self.drone_xml:
             writer.write(self.drone_xml.encode())
@@ -182,7 +194,7 @@ class Picture:
         finally:
             self.clients.discard(writer)
             writer.close()
-            print(f"  TAK app left ({who[0]})", flush=True)
+            print(f"  TAK app left: {label}", flush=True)
 
     async def follow_drone(self):
         """Read the drone from steer.py once a second and send it to every TAK app."""
@@ -202,6 +214,30 @@ class Picture:
                 self.drone_xml = xml
                 await self.send(xml)
             await asyncio.sleep(1)
+
+
+def phone_name(peercert):
+    """The name on a phone's certificate (tak_certs.py writes the person's name there); None on the plain port."""
+    for part in (peercert or {}).get("subject", ()):
+        for key, value in part:
+            if key == "commonName":
+                return value
+    return None
+
+
+def revoked():
+    path = CERTS / "revoked.txt"
+    return {line.strip() for line in path.read_text().splitlines() if line.strip()} if path.exists() else set()
+
+
+def tls_context(folder=CERTS):
+    """The encrypted port's settings: this Mac's certificate, and only phones with a certificate from the team CA."""
+    ctx = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(folder / "server.pem", folder / "server.key")
+    ctx.load_verify_locations(folder / "ca.pem")
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    return ctx
 
 
 def serve_listing(picture, port):
@@ -228,18 +264,23 @@ def serve_listing(picture, port):
 
 async def main():
     p = argparse.ArgumentParser(description="Share the drone and the team's positions with TAK apps (iTAK, ATAK, WinTAK).")
-    p.add_argument("--lan", action="store_true", help="let phones on this Wi-Fi connect (default: this Mac only)")
-    p.add_argument("--port", type=int, default=8088, help="TCP port for TAK apps (TAK's usual unencrypted port is 8088)")
+    p.add_argument("--lan", action="store_true", help="let phones on this Wi-Fi connect, encrypted (needs tak_certs.py first)")
+    p.add_argument("--port", type=int, default=8088, help="plain TCP port, this Mac only (TAK's usual is 8088)")
+    p.add_argument("--ssl-port", type=int, default=8089, help="encrypted port for phones (TAK's usual is 8089)")
     p.add_argument("--place", default="aberdeen", help="places/<place>.json, for the geoid height")
     a = p.parse_args()
     picture = Picture(geoid_height(a.place))
     serve_listing(picture, 8092)
-    host = "0.0.0.0" if a.lan else "127.0.0.1"
-    server = await asyncio.start_server(picture.client, host, a.port)
-    print(f"team picture: TAK apps connect to {'this Mac' if a.lan else '127.0.0.1'} port {a.port} (TCP); "
-          f"geoid {picture.geoid:.1f} m; list at http://127.0.0.1:8092/entities", flush=True)
-    async with server:
-        await asyncio.gather(server.serve_forever(), picture.follow_drone())
+    servers = [await asyncio.start_server(picture.client, "127.0.0.1", a.port)]
+    where = f"plain TCP on 127.0.0.1:{a.port}"
+    if a.lan:
+        if not (CERTS / "server.pem").exists():
+            p.error("no certificates yet: run  .venv/bin/python tak_certs.py <your name>  first")
+        servers.append(await asyncio.start_server(picture.client, "0.0.0.0", a.ssl_port, ssl=tls_context(),
+                                                  ssl_handshake_timeout=10))
+        where += f"; phones, encrypted, on port {a.ssl_port}"
+    print(f"team picture: {where}; geoid {picture.geoid:.1f} m; list at http://127.0.0.1:8092/entities", flush=True)
+    await asyncio.gather(*(s.serve_forever() for s in servers), picture.follow_drone())
 
 
 if __name__ == "__main__":

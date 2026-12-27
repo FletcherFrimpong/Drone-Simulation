@@ -5,6 +5,7 @@
 import asyncio
 import sys
 import unittest
+import unittest.mock
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -109,3 +110,82 @@ class Stream(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Encrypted(unittest.TestCase):
+    """tak_certs.py's connection file, and picture.py's encrypted port, in a throw-away certs folder."""
+
+    def setUp(self):
+        import tempfile
+        import tak_certs
+        self.tmp = tempfile.TemporaryDirectory()
+        self.folder = Path(self.tmp.name) / "certs"
+        self.certs = tak_certs
+        self.patch = unittest.mock.patch.object(tak_certs, "CERTS", self.folder)
+        self.patch.start()
+        self.zip = tak_certs.make_package("Kwaw", "127.0.0.1")
+
+    def tearDown(self):
+        self.patch.stop()
+        self.tmp.cleanup()
+
+    def unpack(self):
+        import re
+        import zipfile
+        from cryptography.hazmat.primitives.serialization import pkcs12
+        with zipfile.ZipFile(self.zip) as z:
+            names = sorted(z.namelist())
+            pref = z.read("config.pref").decode()
+            password = re.search(r'key="clientPassword"[^>]*>([^<]+)<', pref).group(1).encode()
+            client = pkcs12.load_key_and_certificates(z.read("Kwaw.p12"), password)
+            trust = pkcs12.load_key_and_certificates(z.read("truststore-root.p12"), password)
+        return names, pref, client, trust
+
+    def test_the_connection_file_is_what_itak_expects(self):
+        names, pref, client, trust = self.unpack()
+        self.assertEqual(names, ["Kwaw.p12", "config.pref", "truststore-root.p12"])
+        self.assertIn("127.0.0.1:8089:ssl", pref)
+        key, cert, chain = client
+        self.assertIsNotNone(key)
+        self.assertIn("Kwaw", cert.subject.rfc4514_string())
+        self.assertEqual(len(trust[2]), 1)                      # the truststore holds only the team CA
+        self.assertIsNone(trust[0])                             # and no private key
+        self.assertEqual(oct(self.zip.stat().st_mode & 0o777), "0o600")
+
+    def make_client_files(self):
+        """The phone's key and certificate as PEM files, as an ssl client needs them."""
+        from cryptography.hazmat.primitives import serialization as s
+        _, _, (key, cert, _), _ = self.unpack()
+        pem = Path(self.tmp.name) / "phone.pem"
+        pem.write_bytes(key.private_bytes(s.Encoding.PEM, s.PrivateFormat.TraditionalOpenSSL, s.NoEncryption())
+                        + cert.public_bytes(s.Encoding.PEM))
+        return pem
+
+    def connect(self, with_cert):
+        import ssl
+        pem = self.make_client_files()
+
+        async def run():
+            p = picture.Picture(50.3)
+            p.drone_xml = picture.drone_event(TEL, NOW, 50.3)
+            server = await asyncio.start_server(p.client, "127.0.0.1", 0, ssl=picture.tls_context(self.folder))
+            port = server.sockets[0].getsockname()[1]
+            ctx = ssl.create_default_context(cafile=str(self.folder / "ca.pem"))
+            if with_cert:
+                ctx.load_cert_chain(pem)
+            try:
+                r, w = await asyncio.open_connection("127.0.0.1", port, ssl=ctx)
+                got = await asyncio.wait_for(r.read(4096), 2)
+                w.close()
+                return got
+            except (ssl.SSLError, ConnectionError, asyncio.TimeoutError, OSError):
+                return None
+            finally:
+                server.close()
+        return asyncio.run(run())
+
+    def test_a_phone_with_a_team_certificate_gets_the_drone(self):
+        self.assertIn(picture.DRONE_UID.encode(), self.connect(with_cert=True) or b"")
+
+    def test_a_phone_without_one_is_turned_away(self):
+        self.assertFalse(self.connect(with_cert=False))

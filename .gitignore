@@ -21,3 +21,6 @@ survey/zones/*.jpg
 *.log
 # Claude Code's own folder (worktrees, settings)
 /.claude/
+
+# tak_certs.py: the team CA key and each person's private key: never commit
+certs/
