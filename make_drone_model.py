@@ -32,7 +32,42 @@ CARBON = PBRMaterial(name="carbon", baseColorFactor=[0.13, 0.135, 0.15, 1], meta
 MOTOR = PBRMaterial(name="anodised", baseColorFactor=[0.72, 0.74, 0.78, 1], metallicFactor=0.3, roughnessFactor=0.35)   # less metal: Google's map has no sky reflection, so full metal draws black
 PROP = PBRMaterial(name="prop", baseColorFactor=[0.1, 0.1, 0.11, 1], metallicFactor=0.1, roughnessFactor=0.45)
 SHADOW = PBRMaterial(name="shadow", baseColorFactor=[0, 0, 0, 0.45], metallicFactor=0.0, roughnessFactor=1.0, alphaMode="BLEND", doubleSided=True)
-BLUR = PBRMaterial(name="blur", baseColorFactor=[0.12, 0.12, 0.13, 0.32], metallicFactor=0.0, roughnessFactor=0.6, alphaMode="BLEND", doubleSided=True)
+def see_through(name, alpha):
+    return PBRMaterial(name=name, baseColorFactor=[0.11, 0.11, 0.12, alpha], metallicFactor=0.0, roughnessFactor=0.6,
+                       alphaMode="BLEND", doubleSided=True)
+
+
+BLUR_LAYERS = (                         # (inner, outer radius as a share of the blade, angle covered, see-through colour)
+    (0.0, 1.0, 360, see_through("blur", 0.20)),           # the whole sweep, faint
+    (0.0, 0.55, 360, see_through("blur_hub", 0.16)),      # denser towards the hub, where the blades are wide
+    (0.92, 1.0, 360, see_through("blur_tips", 0.22)),     # the ring the tips trace
+    (0.12, 0.95, 22, see_through("blur_ghost", 0.22)),    # a ghost of each blade, smeared along the way it turns
+)
+
+
+def sector(r0, r1, degrees, start=0.0, n=48):
+    """A flat ring or wedge in the x-y plane: from radius r0 to r1, over the given angle from start (degrees)."""
+    a = np.radians(np.linspace(start, start + degrees, max(2, round(n * degrees / 360)) + 1))
+    inner = np.column_stack([r0 * np.cos(a), r0 * np.sin(a), np.zeros(len(a))])
+    outer = np.column_stack([r1 * np.cos(a), r1 * np.sin(a), np.zeros(len(a))])
+    verts = np.vstack([inner, outer])
+    k = len(a)
+    faces = [[i, k + i, k + i + 1] for i in range(k - 1)] + [[i, k + i + 1, i + 1] for i in range(k - 1)]
+    return trimesh.Trimesh(vertices=verts, faces=faces, process=False)
+
+
+def blur_disc(radius, clockwise):
+    """How a spinning two-blade propeller looks on camera, from plain see-through layers (Google's map draws only plain
+    colours on a model, so a picture with see-through parts can't be used): a faint disc, denser at the hub, the ring
+    the tips trace and a ghost of the two blades. Each layer sits a fraction of a millimetre above the last so they
+    don't flicker against each other. A clockwise rotor's ghost leans the other way."""
+    parts = []
+    for i, (r0, r1, degrees, material) in enumerate(BLUR_LAYERS):
+        for start in ((0, 180) if degrees < 360 else (0,)):
+            piece = sector(r0 * radius, r1 * radius, degrees, start=(-start - degrees) if clockwise else start)
+            piece.apply_translation([0, 0, -0.016 + 0.0004 * i])          # level with the blades
+            parts.append(painted(piece, material))
+    return parts
 
 
 def pose(text):
@@ -92,9 +127,7 @@ def main():
         scene.add_geometry(piece, transform=on_shaft)
         radius = max(radius, float(np.linalg.norm(scene.bounds[:, :2], axis=1).max()))
         save(scene, f"prop_{turn}.glb")
-    disc = trimesh.creation.cylinder(radius=radius, height=0.002, sections=48)
-    disc.apply_translation([0, 0, -0.016])           # level with the blades
-    save(trimesh.Scene(painted(disc, BLUR)), "prop_blur.glb")
+    save(trimesh.Scene(blur_disc(radius, clockwise=False)), "prop_blur.glb")
     # a soft shadow laid flat on the ground under the drone: Google's map draws no shadows for added models, and without
     # one a drone sitting on the ground looks as if it's hovering. Three stacked discs make the edge fade out.
     shadow = trimesh.Scene()
@@ -103,14 +136,14 @@ def main():
     save(shadow, "shadow.glb")
     # the whole drone as one model, parked (blades still) and flying (blurred discs): the page then moves one model per
     # step instead of nine, which lets Google's map keep drawing it at a faster, smoother step
-    discs = painted(disc, BLUR)
     for name, spinning in (("drone_parked.glb", False), ("drone_flying.glb", True)):
         whole = trimesh.Scene()
         for kind, what, at in frame:
             if kind == "body":
                 whole.add_geometry(what, transform=at)
             elif spinning:
-                whole.add_geometry(discs, transform=at)
+                for layer in blur_disc(radius, clockwise=what == "cw"):
+                    whole.add_geometry(layer, transform=at)
             else:
                 piece, on_shaft = props[what]
                 whole.add_geometry(piece, transform=at @ on_shaft)

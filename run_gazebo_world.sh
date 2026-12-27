@@ -1,6 +1,8 @@
 #!/bin/sh
-# PX4 flying a quadcopter with a camera in one of Gazebo's 3D worlds.
+# PX4 flying a quadcopter in one of Gazebo's worlds (the physics; the cockpit draws everything with Google's 3D map).
 #   ./run_gazebo_world.sh [world] [model]     e.g.  ./run_gazebo_world.sh baylands x500_mono_cam
+# The default X500 has no camera: nothing watches Gazebo's pictures any more, and filming every frame took most of a
+# CPU core and the graphics chip away from the browser, which made the Google view stutter.
 # Worlds: baylands forest ridge walls windy lawn default (and aberdeen, once built)
 # Then open the 3D window with:  ./open_gazebo_window.sh
 # Stop with: ./stop_sim.sh
@@ -22,4 +24,4 @@ export PX4_PARAM_GF_ACTION=2     # leaving the fence steer.py uploads (9.9 km ar
 cd "$(dirname "$0")/PX4-Autopilot" || { echo "PX4-Autopilot is missing: see Setting up in README.md"; exit 1; }
 [ -f .venv/bin/activate ] && . .venv/bin/activate    # PX4's own Python environment, if it was made with one
 cd build/px4_sitl_default/rootfs || { echo "PX4 is not built: run  make px4_sitl  in PX4-Autopilot"; exit 1; }
-GZ_IP=127.0.0.1 HEADLESS=1 PX4_GZ_MODEL_POSE="${PX4_GZ_MODEL_POSE:-0,0,0.6,0,0,0}" PX4_GZ_WORLD="${1:-baylands}" PX4_SYS_AUTOSTART=4001 PX4_SIM_MODEL="gz_${2:-x500_mono_cam}" exec ../bin/px4 -d ../etc
+GZ_IP=127.0.0.1 HEADLESS=1 PX4_GZ_MODEL_POSE="${PX4_GZ_MODEL_POSE:-0,0,0.6,0,0,0}" PX4_GZ_WORLD="${1:-baylands}" PX4_SYS_AUTOSTART=4001 PX4_SIM_MODEL="gz_${2:-x500}" exec ../bin/px4 -d ../etc

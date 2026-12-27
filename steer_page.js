@@ -59,6 +59,9 @@ function startReal() {                                            // loads Googl
       const model = src => new lib.Model3DElement({ src: (window.MODELS || '') + src, position: at, altitudeMode: ground, scale: SIZE, orientation: { heading: 0, tilt: 0, roll: 0 } });
       if (lib.Model3DElement) {
         real.parked = model('/models/drone_parked.glb');
+        // the flying drone's propellers are motion-blur discs, as a camera sees blades turning 100 times a second.
+        // Swapping between blur versions to show them turning was tried: Google's map then dropped the drone in about
+        // half the frames while it drew each new version, so the drone stays one model
         real.flying = model('/models/drone_flying.glb');
         real.shadow = new lib.Model3DElement({ src: (window.MODELS || '') + '/models/shadow.glb', position: at, altitudeMode: ground, scale: SIZE });
         [real.parked, real.shadow].forEach(m => real.map.append(m));
