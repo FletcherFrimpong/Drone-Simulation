@@ -210,6 +210,7 @@ def ground_station():
                 "mode": NAMES.get(state["mode"], state["mode"]), "armed": bool(armed), "steering": state["steering"],
                 "east": east, "north": north, "in_air": bool(armed) and in_air,
                 "lat": p.lat / 1e7, "lon": p.lon / 1e7, "height": p.relative_alt / 1000, "heading": heading,
+                "amsl": p.alt / 1000,                  # height above mean sea level (picture.py turns it into TAK's ellipsoid height)
                 "speed": math.hypot(p.vx, p.vy) / 100, "climb": -p.vz / 100,
                 # the autopilot's own velocities, turn rate and reading time, so the page can carry the drone on
                 # smoothly between readings without guessing them from two positions
