@@ -4,7 +4,6 @@ const $ = id => document.getElementById(id);
 // This must happen before Google's map starts: moving the map afterwards rebuilds it and the drone is not drawn again
 const FILM = new URLSearchParams(location.search).has('film');
 if (FILM) { document.body.classList.add('film'); document.body.append($('video')); }
-const CAM = 'http://localhost:8090/';
 
 // keep the whole board the same shape as the design, scaled to fit the window
 const fit = () => {
@@ -15,36 +14,28 @@ addEventListener('resize', fit); fit();
 
 const post = (path, body) => fetch(path, {method: 'POST', body: JSON.stringify(body)}).catch(() => {});
 
-// ---- the pictures: the drone seen from just behind, or what its own camera sees; each either in our drawn world
-// (Gazebo) or, with "Real city" switched on, in Google's photo-real 3D Aberdeen
+// ---- the pictures, all from Google's photo-real 3D Aberdeen: the drone seen from just behind, or what its own camera sees
 const place = { lat0: 57.1553, lon0: -2.078 };      // the world's centre: replaced by what /map.json says as soon as it loads
 const views = ['drone', 'camera'];
-let realOn = !!window.GKEY && (localStorage.getItem('real') === '1' || localStorage.getItem('view') === 'real');
 let view = views.includes(localStorage.getItem('view')) ? localStorage.getItem('view') : 'drone', chase = view !== 'camera';
 const real = { map: null, parts: [], want: null, now: null, spin: 0 };
-const inReal = () => realOn && !!window.GKEY;
+const inReal = () => !!window.GKEY;
 const show = () => {
   chase = view !== 'camera';
-  $('view').src = inReal() ? '' : CAM + (chase ? 'chase' : 'video') + '?' + Date.now();   // a fresh connection every time, so a picture that stalled (simulator restarted) comes back
-  $('view').style.visibility = inReal() ? 'hidden' : '';
-  $('g3d').style.display = inReal() ? 'block' : 'none';
-  $('video').classList.toggle('realmap', inReal());
-  $('video').classList.toggle('real', inReal() && chase);           // the crosshair and grid belong to the camera's own view
+  $('video').classList.toggle('real', chase);                     // the crosshair and grid belong to the camera's own view
   $('tdrone').classList.toggle('on', view === 'drone');
   $('tcam').classList.toggle('on', view === 'camera');
-  $('treal').classList.toggle('on', inReal());
   if (inReal()) startReal();
+  else $('g3dmsg').textContent = 'The cockpit shows Aberdeen with Google\'s photo-real 3D map, which needs a Google Maps key: save one as described in the README, then reload.';
 };
 const pick = v => { view = v; localStorage.setItem('view', view); show(); };
 const swap = () => pick(views[(views.indexOf(view) + 1) % views.length]);
 $('swap').onclick = e => {
   const b = e.target.closest('b');
-  if (b && b.dataset.v === 'real') { realOn = !realOn; localStorage.setItem('real', realOn ? '1' : '0'); show(); }
-  else if (b && views.includes(b.dataset.v)) pick(b.dataset.v);
+  if (b && views.includes(b.dataset.v)) pick(b.dataset.v);
   else swap();
 };
 $('railview').onclick = swap;
-$('treal').style.display = window.GKEY ? '' : 'none';
 
 const GROUND = 10;      // Google's camera aims at heights above sea level; the beach front is about 10 m up
 const SIZE = 8;         // how many times life size the X500 is drawn, so it can be seen from a filming distance
@@ -73,6 +64,7 @@ function startReal() {                                            // loads Googl
         [real.parked, real.shadow].forEach(m => real.map.append(m));
       }
       requestAnimationFrame(glide);
+      startSmallMap();
     } catch (e) { $('g3dmsg').textContent = 'Google 3D view did not start: ' + e.message; }
   };
   window.gm_authFailure = () => { $('g3dmsg').textContent = 'Google refused the key: check that Maps JavaScript API and Map Tiles API are switched on for it.'; };
@@ -146,10 +138,6 @@ function glide() {                                                // the camera 
   if (!real.shown) { real.shown = true; $('g3dmsg').textContent = ''; }
 }
 show();
-const backdrop = () => { if (!inReal()) $('back').style.backgroundImage = `url(${CAM}${chase ? 'chase' : 'video'}.jpg?${Date.now()})`; };
-backdrop(); setInterval(backdrop, 8000);
-$('view').onerror = () => { if (!inReal()) setTimeout(show, 2000); };
-document.addEventListener('visibilitychange', () => { if (!document.hidden) show(); });
 
 // ---- commands and steering
 const down = new Set();
@@ -219,33 +207,33 @@ let lastSample = 0;
 const clock = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const pct = (v, max) => `${Math.max(0, Math.min(100, 100 * v / max))}%`;
 
-const mapPhoto = new Image();                                   // the real place from above, with its street names
+// the small map: Google's satellite map with street names, north up and following the drone, with the drone's trail,
+// its home and the drone itself drawn on top
 let mapInfo = null, mapZoom = +(localStorage.mapZoom || 260);    // metres across the map; click the map to change
-mapPhoto.src = '/map.jpg';
+const small = { map: null };
+async function startSmallMap() {                                  // once Google's script has loaded for the 3D view
+  try {
+    const { Map } = await google.maps.importLibrary('maps');
+    small.map = new Map($('gmap'), { center: { lat: place.lat0, lng: place.lon0 }, zoom: 17, mapTypeId: 'hybrid', tilt: 0,
+      disableDefaultUI: true, gestureHandling: 'none', keyboardShortcuts: false, clickableIcons: false, isFractionalZoomEnabled: true });
+  } catch (e) { small.map = null; }
+}
+function followOnSmallMap(t, span) {                              // same scale as the drawing on top: span metres across the map's shorter side
+  if (!small.map || t.lat == null) return;
+  const el = $('gmap'), across = Math.min(el.clientWidth, el.clientHeight) || 100;
+  const zoom = Math.log2(156543.03392 * Math.cos(t.lat * Math.PI / 180) * across / span);
+  const key = `${t.lat.toFixed(6)},${t.lon.toFixed(6)},${zoom.toFixed(2)}`;
+  if (small.key !== key) { small.key = key; small.map.moveCamera({ center: { lat: t.lat, lng: t.lon }, zoom }); }
+}
 fetch('/map.json').then(r => r.json()).then(d => { mapInfo = d; if (d.lat0) Object.assign(place, d); }).catch(() => 0);
 $('map').addEventListener('click', () => { mapZoom = { 260: 520, 520: 1400, 1400: 120, 120: 260 }[mapZoom] || 260; localStorage.mapZoom = mapZoom; });
 
 function drawMap(t) {
   const c = $('mapc'), w = c.width = c.clientWidth * 2, h = c.height = c.clientHeight * 2, x = c.getContext('2d');
   const span = mapZoom, k = Math.min(w, h) / span, px = (e, n) => [w / 2 + (e - t.east) * k, h / 2 - (n - t.north) * k];
-  const known = mapInfo && mapPhoto.complete && mapPhoto.naturalWidth;
-  if (known) {                                                   // north is up, the drone stays in the middle
-    const H = mapInfo.half, [a, b] = px(-H, H);
-    x.imageSmoothingQuality = 'high';
-    x.drawImage(mapPhoto, a, b, 2 * H * k, 2 * H * k);
-    x.fillStyle = 'rgba(0,0,0,.16)'; x.fillRect(0, 0, w, h);
-    x.textAlign = 'center'; x.textBaseline = 'middle'; x.lineJoin = 'round';
-    for (const p of mapInfo.places) {
-      if (p.road ? span > 700 : span > 1000) continue;           // names only when close enough to read
-      const [u, v] = px(p.e, p.n);
-      if (u < -100 || v < -30 || u > w + 100 || v > h + 30) continue;
-      x.save(); x.translate(u, v); if (p.road) x.rotate(-p.turn * Math.PI / 180);
-      x.font = `${p.road ? 500 : 700} ${p.road ? 19 : 21}px -apple-system,sans-serif`;
-      x.strokeStyle = 'rgba(0,0,0,.8)'; x.lineWidth = 5; x.strokeText(p.t, 0, 0);
-      x.fillStyle = p.road ? '#fff' : '#ffd45a'; x.fillText(p.t, 0, 0);
-      x.restore();
-    }
-  } else {
+  const known = !!small.map;                                     // north is up, the drone stays in the middle
+  if (known) followOnSmallMap(t, span);
+  else {
     const step = 50;
     x.strokeStyle = '#34343a'; x.lineWidth = 2; x.beginPath();
     for (let g = Math.floor((t.east - w / k) / step) * step; g < t.east + w / k; g += step) { const [a] = px(g, 0); x.moveTo(a, 0); x.lineTo(a, h); }
@@ -402,10 +390,7 @@ setInterval(() => {                                  // 10 a second, as the dron
 }, 100);
 
 // ---- film mode (?film=1): full screen real city from the chase camera, with the names of well-known places
-if (FILM) {
-  if (!inReal()) $('treal').click();
-  if (typeof pick === 'function') pick('drone');
-}
+if (FILM) pick('drone');
 const SPOTS = [                                       // from OpenStreetMap; shown within "near" metres
   { lat: 57.15524, lon: -2.07966, near: 110, name: 'Beach Ballroom', sub: 'On the Esplanade since 1929' },
   { lat: 57.15110, lon: -2.07938, near: 130, name: "Codona's", sub: 'Amusement park and the big wheel' },

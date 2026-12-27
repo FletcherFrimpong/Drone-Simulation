@@ -2,8 +2,8 @@
 
     .venv/bin/python steer.py          then open  http://localhost:8091
 
-The page (steer_page.html and steer_page.js, beside this file) shows the drone from just behind, or its own
-camera (if camera_view.py is running), with its readings and controls, and sends your stick
+The page (steer_page.html and steer_page.js, beside this file) shows the drone from just behind, or what its own
+camera sees, over Google's photo-real 3D Aberdeen, with its readings and controls, and sends your stick
 positions here 20 times a second. This program passes them to the autopilot as a pilot's
 sticks, in the autopilot's "Position" mode: let go and the drone stops and holds its spot.
 
@@ -349,7 +349,7 @@ def command(name):
 
 HERE = Path(__file__).parent
 FILES = {"/": ("steer_page.html", "text/html; charset=utf-8"), "/steer_page.js": ("steer_page.js", "text/javascript; charset=utf-8"),
-         "/map.jpg": ("maps/aberdeen.jpg", "image/jpeg"), "/map.json": ("maps/aberdeen.json", "application/json")}   # the place from above, made by build_real_world.py
+         "/map.json": ("maps/aberdeen.json", "application/json")}   # where the place is and where the sea starts, made by build_real_world.py
 
 
 class Handler(BaseHTTPRequestHandler):
