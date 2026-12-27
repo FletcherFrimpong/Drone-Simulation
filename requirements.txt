@@ -6,7 +6,7 @@ pillow==13.0.0
 shapely==2.2.0
 trimesh==5.2.5
 pymavlink==2.4.50
-cryptography==46.0.3   # tak_certs.py: the team's certificates for iTAK
+cryptography==50.0.0   # tak_certs.py: the team's certificates for iTAK
 playwright==1.66.0
 overturemaps==2.1.2
 fast-simplification==0.2.0   # make_drone_model.py: trimesh's simplify_quadric_decimation needs it
