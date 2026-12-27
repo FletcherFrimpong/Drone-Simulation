@@ -1,11 +1,14 @@
 # Drone simulator: Aberdeen beach
 
-A PX4 autopilot flying a quadcopter in Gazebo, in a 1.4 km square 3D copy of Aberdeen beach built from open map
-data. You fly it from a web page with the keyboard or a game controller.
-Around that square, plain flat ground at sea level reaches 10 km from the centre, so in the page's "Real city" view
-you can fly anywhere over Google's 3D Aberdeen in that range.
+A PX4 autopilot flying a quadcopter over Google's photo-real 3D Aberdeen. You fly it from a web page with the keyboard
+or a game controller, and your team can watch it live on their phones in iTAK or ATAK.
 
-![The cockpit flying over Aberdeen's Beach Ballroom in the Real city view](docs/media/tour-preview.gif)
+Everything you see in the cockpit comes from Google: the 3D city in both views (**Drone**, following from just behind,
+and **Camera**, what the drone's own camera sees) and the satellite map in the corner. Gazebo runs unseen underneath,
+for the physics: a 1.4 km square copy of the beach built from open map data, with plain flat ground at sea level out to
+10 km, so you can fly anywhere in that range.
+
+![The cockpit flying over Aberdeen's Beach Ballroom](docs/media/tour-preview.gif)
 
 **Watch the tour:** [the beach tour at 4× speed (2 min 21 s)](https://github.com/FletcherFrimpong/aberdeen-drone-sim/releases/download/v1.0/aberdeen-drone-tour-4x.mp4)
 or [the whole flight in real time (9 min 26 s)](https://github.com/FletcherFrimpong/aberdeen-drone-sim/releases/download/v1.0/aberdeen-drone-tour-full.mp4).
@@ -20,21 +23,32 @@ browser's console on the steering page, and any key or drag hands control back t
 
 ![PX4 autopilot, Gazebo physics, the steer.py ground station, the browser cockpit and Google's 3D city](docs/media/how-it-works.jpg)
 
-The pictures show the "Real city" view (3D city © Google). The cockpit's small aerial map is blanked out in them,
-because that photo (Esri World Imagery) may only be used privately.
+3D city © Google. These pictures were taken before the small map in the corner became Google's satellite map: it is
+blanked out in them, because the photo it showed then (Esri World Imagery) may only be used privately.
 
 ## Fly it
 
 ```sh
-./run_gazebo_world.sh aberdeen          # the world and the autopilot (about 20 s to "Ready for takeoff")
-./open_gazebo_window.sh                 # optional: Gazebo's own 3D window
-.camvenv/bin/python camera_view.py      # the drone's camera and the chase view, on port 8090
-.venv/bin/python steer.py               # the steering page: http://localhost:8091
-./stop_sim.sh                           # stops everything; exits 1 and says so if something is still running
+./start_all.sh                          # the autopilot, Gazebo and the cockpit (about a minute), then open:
+                                        #   http://localhost:8091
+./stop_all.sh                           # stops everything
 ```
 
-`camera_view.py` needs Homebrew's Gazebo libraries on its path first:
-`eval "$(brew shellenv)"; export GZ_IP=127.0.0.1 DYLD_FALLBACK_LIBRARY_PATH=$HOMEBREW_PREFIX/lib`
+Or one at a time:
+
+```sh
+./run_gazebo_world.sh aberdeen          # the world and the autopilot (about 20 s to "Ready for takeoff")
+.venv/bin/python steer.py               # the cockpit: http://localhost:8091
+./open_gazebo_window.sh                 # optional, for checking the built world itself: Gazebo's own window
+./stop_sim.sh                           # stops the simulator; exits 1 and says so if something is still running
+```
+
+The cockpit needs a Google Maps key (see [Safety settings](#safety-settings)); without one it says so and shows no
+picture. V switches between the Drone and Camera views; click the small map to zoom it.
+
+The simulator flies the plain X500, with no camera of its own: nothing needs Gazebo's pictures, and rendering them took
+most of a CPU core and the graphics chip away from the browser, which made the Google view stutter. The propellers are
+drawn as see-through motion-blur discs while the motors run, as a camera sees blades turning 100 times a second.
 
 The page has sound (rotors, wind, surf near the shore), made in the browser from the drone's readings. It starts at
 your first click or key press; the SOUND button or the M key switches it off and on.
@@ -42,11 +56,44 @@ your first click or key press; the SOUND button or the M key switches it off and
 From a terminal instead of the page: `.venv/bin/python drone.py takeoff`, `drone.py goto EAST NORTH HEIGHT`,
 `drone.py turn DEGREES`, `drone.py land`. Cross the area at 45 m or more and then come down: buildings are solid.
 
+## Share the flight with your team (iTAK, ATAK)
+
+`picture.py` shares the drone, live, with TAK apps: iTAK on iPhone, ATAK on Android and WinTAK on Windows, the free
+apps search-and-rescue and other teams use for a shared map. Once a second it sends the drone to every connected app as
+a Cursor-on-Target (CoT) event: position, height, heading, speed, flight mode and battery, under one fixed ID, and it
+goes grey on the phones 10 s after it stops reporting. It is also a small hub: each phone's own position and the
+markers its user drops are passed on to the rest of the team, so everyone sees each other and the drone on one map.
+
+```sh
+.venv/bin/python tak_certs.py Kwaw      # once per person: makes certs/packages/Kwaw_iTAK.zip
+.venv/bin/python picture.py --lan       # phones on this Wi-Fi join, encrypted, on port 8089
+```
+
+Send each person their zip (AirDrop it to an iPhone), and open it in iTAK, which sets up the server from it: nobody
+types a username or password. iTAK's own "add server" screen always signs up for a certificate over an encrypted link,
+so a plain unencrypted server does not work with it.
+
+- **Certificates:** `tak_certs.py` makes the team's own certificate authority, this computer's server certificate and
+  one certificate per person, all in `certs/` (never committed: `certs/ca.key` is the key to the whole team). Only a
+  phone with a certificate from that authority can connect. To cut off a lost phone, add its name to
+  `certs/revoked.txt`.
+- **The connection file** follows the layout OpenTAKServer uses for iTAK: `config.pref`, `<name>.p12` and
+  `truststore-root.p12`, in the older 3DES/SHA-1 `.p12` encryption iOS imports reliably. It holds that person's
+  private key: send it only to them.
+- **Heights:** the autopilot reports height above sea level; TAK wants height above the WGS84 ellipsoid, so the geoid
+  height in `places/aberdeen.json` (50.3 m at Aberdeen beach) is added.
+- **Who sees what:** without `--lan`, only this computer can connect (plain TCP on `127.0.0.1:8088`). Everyone on the
+  map is listed at `http://127.0.0.1:8092/entities`, also only on this computer. A phone cannot send reports pretending
+  to be the drone.
+- **Limits:** phones must be on the same network as this computer. For a team on mobile data, port 8089 has to be
+  reachable from the internet, or run a TAK server (for example OpenTAKServer) on a small cloud machine. Live positions
+  of people are personal data: tell the team what is shared and keep it only as long as needed. Tested with stand-in
+  clients; iTAK's own import of the connection file is still to be confirmed on a phone.
+
 ## Rebuild the world
 
 ```sh
 .venv/bin/python build_real_world.py aberdeen_preview     # a trial copy; the live world is not touched
-.camvenv/bin/python preview_world.py aberdeen_preview out_folder '[[x,y,z, look_x,look_y,look_z]]'
 .venv/bin/python build_real_world.py aberdeen             # the real one; restart the simulator to see it
 ```
 
@@ -64,25 +111,24 @@ Another place: add `places/<name>.json` with at least a `centre`, or give a lati
 | `geo.py` | Latitude and longitude to metres from the centre and back (WGS84). Every program uses this one |
 | `build_real_world.py` | Downloads ground, aerial photo and outlines; writes the Gazebo model and world |
 | `buildings.py` | Turns outlines and their map tags into walls, roofs and signs |
-| `steer.py`, `steer_page.html`, `steer_page.js` | The steering page and the small web server behind it |
-| `camera_view.py` | Serves the drone camera and a smooth chase camera as pictures |
+| `steer.py`, `steer_page.html`, `steer_page.js` | The cockpit page and the small web server behind it |
+| `make_drone_model.py` | Builds the X500 drawn in Google's 3D map from PX4's own meshes, parked and with blurred propellers |
+| `picture.py` | Shares the drone and the team's positions with TAK apps (iTAK, ATAK, WinTAK) |
+| `tak_certs.py` | The team's certificates and each person's iTAK connection file |
 | `drone.py` | Flying from the command line |
-| `preview_world.py` | Renders pictures of a built world without starting the autopilot |
 | `tests/` | Quick checks: `.venv/bin/python -m unittest discover tests`; lint with `uvx ruff check .` |
 
 ## Setting up on a new Mac
 
 Made and tested on an Apple Silicon Mac (macOS, Homebrew in `/opt/homebrew`). Linux should work for the world builder
-and steering page; the start scripts and the camera viewer have not been tried there.
+and the cockpit; the start scripts have not been tried there.
 
 1. PX4 v1.18.0: clone it into this folder (`git clone --branch v1.18.0 --recursive https://github.com/PX4/PX4-Autopilot.git`)
    and build `make px4_sitl` once (it is not kept in this repository). With OpenCV 5, PX4's optical-flow Gazebo plugin
    does not build: comment out `add_subdirectory(optical_flow)` in `src/modules/simulation/gz_plugins/CMakeLists.txt`.
-2. Gazebo Harmonic and OpenCV from Homebrew: `gz-sim8`, `gz-transport13`, `gz-msgs10`, `opencv`.
-3. `.venv` (world builder, steering): `uv venv .venv && uv pip install --python .venv/bin/python -r requirements.txt`,
+2. Gazebo Harmonic from Homebrew: `gz-sim8`.
+3. `.venv` (world builder, cockpit, team sharing): `uv venv .venv && uv pip install --python .venv/bin/python -r requirements.txt`,
    then `.venv/bin/python -m playwright install chromium`.
-4. `.camvenv` (cameras): a virtual environment made with `--system-site-packages` from Homebrew's Python, so it can see
-   Homebrew's `gz` and `cv2` modules. Nothing is installed into it with pip.
 
 ## Safety settings
 
@@ -94,11 +140,17 @@ landing settings its empty-battery landing uses) back to PX4's defaults when it 
 `stop_all.sh` waits for `steer.py` to finish putting things back before it stops the autopilot. Do not copy these
 settings to a real aircraft.
 
-The page only answers requests from this computer (`localhost:8091`, and the camera on `localhost:8090`); other
-websites cannot send it commands, read its readings or load the Google Maps key, and a browser that does not say where
+The cockpit only answers requests from this computer (`localhost:8091`); other websites cannot send it commands, read its readings or load the Google Maps key, and a browser that does not say where
 a request comes from is refused the key. The key itself is in `.google_maps_key` (never committed). It has to reach the
 browser, so in Google Cloud restrict it to the `http://localhost:8091/*` referrer and to the Maps JavaScript and Map
 Tiles APIs, and set a budget alert.
+
+| Port | What | Who can reach it |
+| --- | --- | --- |
+| 8091 | The cockpit | This computer |
+| 8092 | `picture.py`'s list of everyone on the map | This computer |
+| 8088 | `picture.py`, plain TCP | This computer |
+| 8089 | `picture.py`, encrypted, for phones (`--lan`) | Phones with a team certificate, on the same network |
 
 ## Data and what may be shared
 
@@ -107,8 +159,8 @@ Tiles APIs, and set a budget alert.
 | Building outlines, street names | © OpenStreetMap contributors | ODbL: share with credit |
 | Extra outlines | Overture Maps buildings (including Microsoft ML Buildings) | ODbL: share with credit |
 | Ground heights | Mapzen terrain tiles on AWS | Open, with credit to their sources: see [Tilezen's attribution list](https://github.com/tilezen/joerd/blob/master/docs/attribution.md) |
-| Aerial photo | Esri World Imagery | **Private use only. Do not publish the built world or pictures of it** |
-| "Real city" view | Google Maps Platform (Photorealistic 3D Maps) | Your own API key, under Google's terms |
+| Aerial photo (Gazebo's ground, unseen in the cockpit) | Esri World Imagery | **Private use only. Do not publish the built world or pictures of it** |
+| The cockpit's 3D city and small map | Google Maps Platform (Photorealistic 3D Maps, satellite map) | Your own API key, under Google's terms |
 
 `.gitignore` keeps the aerial photo, the built world, downloads and any API key out of the repository. Nothing in this
 repository comes from Google's or Esri's imagery. A few style notes in `places/aberdeen.json` (shop-front colours, which
@@ -121,8 +173,12 @@ buildings stand below street level) were written from looking at the area, inclu
 - Wall colours, storeys and windows come from the map's tags and the place file, so they are sensible guesses, not
   surveyed fact.
 - The sea is flat painted ground. There is no wind or weather.
-- Outside the 1.4 km square the ground is flat, at sea level, and nothing on it is solid: in the "Real city" view the
-  drone flies through Google's buildings and hills there, and Gazebo's own camera shows plain green.
+- Outside the 1.4 km square the ground is flat, at sea level, and nothing on it is solid: the drone flies through
+  Google's buildings and hills there.
+- The cockpit needs the internet and a Google Maps key to show anything; Google bills per map load (one person flying
+  normally stays within the free monthly allowance).
+- Google's map can't animate parts of a model, so the propeller blur is a still picture. Swapping between turned
+  versions to show it spinning made the drone vanish in about half the frames, so it was left out.
 - The edge guard warns at 9.5 km from the centre and stops at 9.8 km; the autopilot's fence holds the drone at 9.9 km.
 
 ## Licence

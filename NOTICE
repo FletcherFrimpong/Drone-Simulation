@@ -8,5 +8,6 @@ The code in this repository is under the MIT licence (LICENSE). It downloads and
   https://github.com/tilezen/joerd/blob/master/docs/attribution.md
 - Aerial photo: Esri World Imagery, for private use only. The builder downloads it to your machine; it is not in this
   repository, and a built world or pictures of it must not be published.
-- The "Real city" view: Google Maps Platform Photorealistic 3D Maps, with your own API key and under Google's terms.
+- The cockpit's 3D city and small map: Google Maps Platform (Photorealistic 3D Maps and the satellite map), with your own
+  API key and under Google's terms.
 - The X500 drone model and the autopilot: PX4 (BSD 3-Clause), https://github.com/PX4/PX4-Autopilot

@@ -370,7 +370,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(json.dumps({"text": "the steering program has lost the drone" if stalled else state["text"],
                                    "steering": state["steering"], "tel": None if stalled else state.get("tel"),
                                    "link": state["link"] and not stalled, "last": state["last"]}))
-        elif self.path.split("?")[0] == "/gkey.js":      # the Google Maps key for the "Real city" view, if one has been saved
+        elif self.path.split("?")[0] == "/gkey.js":      # the Google Maps key for the cockpit's Google views, if one has been saved
             # only to this program's own page: a browser too old to say where a request comes from gets nothing either,
             # or any website could load this script and read the key
             if self.headers.get("Sec-Fetch-Site") not in ("same-origin", "none"):

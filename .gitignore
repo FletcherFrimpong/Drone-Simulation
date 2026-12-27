@@ -5,7 +5,7 @@ PX4-Autopilot/
 .camvenv/
 __pycache__/
 .ruff_cache/
-# Secrets: the Google Maps key for the "Real city" view
+# Secrets: the Google Maps key for the cockpit's Google views
 .google_maps_key
 *.key
 .env
