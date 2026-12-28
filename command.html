@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Command view</title>
+<style>
+:root{--glass:rgba(14,16,20,.72);--glass2:rgba(24,27,33,.78);--line:rgba(255,255,255,.09);--ink:#eef2f6;--muted:#8f98a5;
+  --teal:#38e1d0;--amber:#ff9d3b;--bad:#ff4d4d;--good:#43d17a;--yellow:#ffd23f}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#07080a;color:var(--ink);font:12px Inter,-apple-system,BlinkMacSystemFont,sans-serif}
+#map{position:fixed!important;left:0;top:0;width:100vw;height:100vh}
+#nomap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:var(--muted)}
+.glass{background:var(--glass);backdrop-filter:blur(14px) saturate(1.2);-webkit-backdrop-filter:blur(14px) saturate(1.2);border:1px solid var(--line);border-radius:14px;box-shadow:0 10px 40px rgba(0,0,0,.35)}
+/* top bar */
+#top{position:fixed;left:12px;right:12px;top:12px;height:52px;display:flex;align-items:center;gap:10px;padding:0 14px;z-index:5}
+#top .brand{display:flex;align-items:center;gap:9px;font-weight:800;letter-spacing:.2em;font-size:12px;margin-right:6px}
+#top .brand i{width:10px;height:10px;border-radius:50%;background:var(--teal);box-shadow:0 0 12px var(--teal);animation:beat 2s infinite}
+.chip{display:flex;align-items:baseline;gap:6px;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:9px;padding:6px 10px;white-space:nowrap}
+.chip b{font-size:14px}.chip span{color:var(--muted);font-size:10.5px}
+#top .grow{flex:1}
+#sos{background:var(--bad);color:#fff;border-radius:9px;padding:8px 14px;font-weight:800;letter-spacing:.05em;animation:sos 1s ease-in-out infinite alternate}
+#sos[hidden]{display:none}
+#clock{font-variant-numeric:tabular-nums;color:var(--muted);font-weight:600}
+#top input{background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:8px;color:var(--ink);padding:7px 9px;width:130px;font:inherit}
+#top a{color:var(--teal);text-decoration:none;font-weight:600}
+/* side panels */
+#left{position:fixed;left:12px;top:76px;bottom:178px;width:286px;overflow:auto;padding:12px;z-index:4}
+#right{position:fixed;right:12px;top:76px;bottom:178px;width:310px;display:flex;flex-direction:column;z-index:4}
+h2{font-size:9.5px;letter-spacing:.18em;color:var(--muted);margin:2px 2px 10px;font-weight:700;display:flex;align-items:center;gap:8px}
+h2 em{font-style:normal;background:rgba(255,255,255,.08);border-radius:6px;padding:1px 6px;color:var(--ink)}
+.asset{background:var(--glass2);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:9px;cursor:pointer;transition:border-color .2s}
+.asset.sel{border-color:var(--c)}
+.asset .hd{display:flex;align-items:center;gap:9px}
+.ring{position:relative;width:44px;height:44px;flex:none}
+.ring svg{transform:rotate(-90deg)}
+.ring b{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:11px}
+.asset .nm{font-weight:800;font-size:13px;display:flex;align-items:center;gap:6px}
+.asset .nm i{width:8px;height:8px;border-radius:50%;background:var(--c);box-shadow:0 0 8px var(--c)}
+.asset .tk{color:var(--muted);margin-top:2px}
+.asset .tk.live{color:var(--c)}
+.kv{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin:9px 0 8px}
+.kv div{background:rgba(255,255,255,.04);border-radius:7px;padding:5px 6px}
+.kv b{display:block;font-size:12.5px}.kv span{font-size:9px;color:var(--muted);letter-spacing:.06em}
+.bar{height:4px;background:rgba(255,255,255,.08);border-radius:2px;overflow:hidden;margin:6px 0 4px}
+.bar i{display:block;height:100%;background:var(--c);box-shadow:0 0 8px var(--c)}
+.sub{color:var(--muted);font-size:11px}
+.btns{display:flex;gap:5px;flex-wrap:wrap;margin-top:6px}
+button{background:rgba(255,255,255,.07);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:5px 9px;font:600 11px Inter,sans-serif;cursor:pointer}
+button:hover{background:rgba(255,255,255,.13)}
+button.go{background:var(--teal);color:#02211e;border-color:transparent}
+button.no{background:rgba(255,77,77,.16);color:#ffb0b0;border-color:rgba(255,77,77,.3)}
+.person{display:flex;align-items:center;gap:8px;padding:7px 4px;border-top:1px solid var(--line);cursor:pointer}
+.person i{width:9px;height:9px;border-radius:50%}
+/* right: mission gauges, tabs */
+#mission{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:12px 12px 4px}
+.gauge{text-align:center}.gauge .ring{margin:0 auto 4px;width:58px;height:58px}.gauge .ring b{font-size:13px}
+.gauge span{font-size:9px;color:var(--muted);letter-spacing:.1em}
+#tabs{display:flex;gap:4px;padding:8px 12px}
+#tabs button{flex:1}
+#tabs button.on{background:rgba(56,225,208,.16);color:var(--teal);border-color:rgba(56,225,208,.35)}
+#list{flex:1;overflow:auto;padding:4px 12px 12px}
+.find{display:grid;grid-template-columns:84px 1fr;gap:9px;background:var(--glass2);border:1px solid var(--line);border-radius:12px;padding:8px;margin-bottom:8px;cursor:pointer}
+.find img{width:84px;height:62px;object-fit:cover;border-radius:8px;background:#111}
+.find .nopic{width:84px;height:62px;flex:none;border-radius:8px;background:#111;display:grid;place-items:center;font-size:9.5px;color:var(--muted,#8a94a3)}
+.find .st{font-size:9.5px;font-weight:800;letter-spacing:.1em}
+.st.possible{color:var(--yellow)}.st.confirmed{color:var(--bad)}
+.ev{display:grid;grid-template-columns:54px 1fr;gap:6px;padding:7px 2px;border-bottom:1px solid var(--line);cursor:pointer}
+.ev time{color:var(--muted);font-size:10px;font-variant-numeric:tabular-nums;padding-top:1px}
+.ev b{font-weight:700}.ev.bad b{color:var(--bad)}
+.ev small{display:block;color:var(--muted);margin-top:2px}
+.ev i{font-style:normal;color:var(--c,inherit)}
+/* bottom: camera tiles */
+#tiles{position:fixed;left:12px;right:12px;bottom:12px;height:154px;display:flex;gap:10px;z-index:4}
+.tile{position:relative;flex:0 0 250px;border-radius:14px;overflow:hidden;border:1px solid var(--line);background:#0b0c0f;cursor:pointer}
+.tile.sel{border-color:var(--c);box-shadow:0 0 0 1px var(--c),0 0 24px -6px var(--c)}
+.tile gmp-map-3d{position:absolute;inset:0;width:100%;height:100%}
+.tile iframe.open3d{position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none}
+.tile .spent{position:absolute;left:8px;right:8px;top:34px;z-index:3;font-size:10.5px;line-height:1.35;color:#ffd9a0;background:rgba(20,14,4,.78);border:1px solid rgba(255,180,80,.35);border-radius:8px;padding:5px 8px}
+.tile .spent.all{top:0;bottom:0;left:0;right:0;border:0;border-radius:0;display:grid;place-items:center;text-align:center;padding:16px}
+.tile .cap{position:absolute;left:8px;top:8px;right:8px;display:flex;align-items:center;gap:6px;font-weight:700;pointer-events:none}
+.tile .cap i{width:7px;height:7px;border-radius:50%;background:var(--bad);animation:beat 1.2s infinite}
+.tile .cap span{margin-left:auto;background:rgba(0,0,0,.55);border-radius:6px;padding:2px 6px;font-size:10.5px}
+.tile .tag{background:rgba(0,0,0,.55);border-radius:6px;padding:2px 7px;border-left:3px solid var(--c)}
+.tile .x{position:absolute;inset:0;pointer-events:none;background:linear-gradient(transparent 60%,rgba(0,0,0,.45))}
+.tile .x:before,.tile .x:after{content:"";position:absolute;left:50%;top:50%;background:rgba(255,255,255,.7)}
+.tile .x:before{width:18px;height:1px;margin-left:-9px}.tile .x:after{width:1px;height:18px;margin-top:-9px}
+.tile .foot{position:absolute;left:8px;bottom:7px;right:8px;display:flex;justify-content:space-between;font-size:10.5px;color:#dfe5ea;pointer-events:none}
+.tile.off{display:flex;align-items:center;justify-content:center;color:var(--muted)}
+#legend{flex:1;padding:12px 14px;display:flex;flex-direction:column;gap:7px;color:var(--muted);font-size:11px;min-width:200px}
+#legend div{display:flex;align-items:center;gap:8px}
+#legend i{display:inline-block;width:18px;height:8px;border-radius:4px}
+/* map overlays */
+.ov{position:absolute;transform:translate(-50%,-50%);pointer-events:auto}
+.dr{width:34px;height:34px;display:flex;align-items:center;justify-content:center;cursor:pointer}
+.dr svg{filter:drop-shadow(0 0 6px var(--c))}
+.dr:before{content:"";position:absolute;inset:-6px;border-radius:50%;border:1.5px solid var(--c);opacity:.0;animation:ping 2.2s infinite}
+.lab{position:absolute;left:24px;top:-6px;white-space:nowrap;background:rgba(10,12,15,.82);border:1px solid var(--line);border-left:3px solid var(--c);border-radius:7px;padding:3px 7px;font-weight:700;font-size:11px}
+.lab small{display:block;font-weight:500;color:var(--muted);font-size:9.5px}
+.fd{width:20px;height:20px;border-radius:50%;background:var(--fc);border:2px solid #0b0c0f;box-shadow:0 0 12px var(--fc);display:flex;align-items:center;justify-content:center;color:#111;font-weight:800;font-size:9.5px;cursor:pointer}
+.fd:before{content:"";position:absolute;inset:-9px;border-radius:50%;border:2px solid var(--fc);animation:ping 1.6s infinite}
+.pp{width:13px;height:13px;border-radius:50%;background:var(--pc);border:2px solid #0b0c0f;box-shadow:0 0 8px var(--pc)}
+.pp + .lab{left:14px;top:-8px}
+@keyframes ping{0%{transform:scale(.6);opacity:.8}100%{transform:scale(1.9);opacity:0}}
+@keyframes beat{50%{opacity:.35}}
+@keyframes sos{to{box-shadow:0 0 0 8px rgba(255,77,77,.18)}}
+#toast{position:fixed;left:50%;top:76px;transform:translateX(-50%);z-index:9;padding:9px 14px;opacity:0;transition:opacity .2s;pointer-events:none}
+#toast.on{opacity:1}
+.muted{color:var(--muted)}
+#sheet{position:fixed;left:50%;top:76px;transform:translateX(-50%);width:420px;max-width:calc(100vw - 24px);padding:14px;z-index:8}
+#sheet[hidden],#menu[hidden],#launchSaid[hidden]{display:none}
+#sheet input{background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:8px;color:var(--ink);padding:6px 8px;font:inherit;width:70px}
+#sheet #sname{width:120px}
+.row2{display:flex;align-items:center;gap:6px}
+button.pick.on{background:rgba(56,225,208,.18);color:var(--teal);border-color:rgba(56,225,208,.4)}
+#menu{position:fixed;z-index:9;padding:6px;display:flex;flex-direction:column;gap:4px;min-width:170px}
+#menu button{text-align:left}
+#menu .sub{padding:3px 6px}
+.mode{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.mode button{border:0;border-radius:0;padding:4px 8px;background:transparent;color:var(--muted)}
+.mode button.on{background:var(--c);color:#06100f}
+#launchSaid{margin:-4px 2px 10px}
+body.drawing #map{cursor:crosshair}
+::-webkit-scrollbar{width:6px}::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:3px}
+</style>
+</head>
+<body>
+<div id="map"></div><div id="nomap">Loading the map…</div>
+<div id="top" class="glass">
+  <div class="brand"><i></i>COMMAND</div>
+  <div class="chip"><b id="nAir">0</b><span>drones up</span></div>
+  <div class="chip"><b id="nTeam">0</b><span>on the team</span></div>
+  <div class="chip"><b id="nFinds">0</b><span>to check</span></div>
+  <div class="chip"><b id="nSearch">–</b><span>searching</span></div>
+  <span class="grow"></span>
+  <span id="sos" hidden></span>
+  <span class="grow"></span>
+  <button id="draw" class="go" title="Draw an area on the map, then choose which drones search it">Draw search</button>
+  <span id="clock"></span>
+  <input id="who" placeholder="Operator name" maxlength="40">
+  <a href="/">Cockpit ↗</a>
+</div>
+<div id="left" class="glass">
+  <h2>ASSETS <em id="nAssets">0</em><span style="flex:1"></span><button id="launch" title="Add another simulated drone at the take-off spot">+ Drone</button></h2>
+  <div id="launchSaid" class="sub" hidden></div>
+  <div id="drones"></div>
+  <h2 style="margin-top:14px">TEAM <em id="nPeople">0</em></h2>
+  <div id="people"></div>
+</div>
+<div id="right" class="glass">
+  <div id="mission"></div>
+  <div id="tabs"><button class="on" data-tab="finds">Finds <span id="tFinds"></span></button><button data-tab="timeline">Timeline</button></div>
+  <div id="list"></div>
+</div>
+<div id="tiles"><div id="legend" class="glass">
+  <div><i style="background:var(--teal)"></i>Drone, its camera's reach (ring) and view (wedge)</div>
+  <div><i style="background:rgba(255,255,255,.5);height:2px"></i>Planned search route · shaded: covered</div>
+  <div><i style="background:var(--yellow)"></i>Possible person · <i style="background:var(--bad);width:8px"></i> confirmed</div>
+  <div><i style="background:#00ffff;width:8px"></i>Team member on iTAK</div>
+</div></div>
+<div id="toast" class="glass"></div>
+<div id="sheet" class="glass" hidden>
+  <h2>NEW SEARCH</h2>
+  <p class="sub" id="sheetSaid">Click the map to add corners. Press Done when the area is drawn.</p>
+  <div id="sheetForm" hidden>
+    <label class="sub">Who searches it</label>
+    <div id="who2" class="btns" style="margin:6px 0 10px"></div>
+    <div class="row2"><label class="sub">Height</label><input id="height" type="number" min="10" max="60" value="20"> m
+      <label class="sub" style="margin-left:10px">Name</label><input id="sname" value="SEARCH" maxlength="30"></div>
+  </div>
+  <div class="btns" style="margin-top:10px"><button id="undo">Undo corner</button><button id="done" class="go">Done</button>
+    <button id="startSearch" class="go" hidden>Start search</button><span style="flex:1"></span><button id="cancel" class="no">Cancel</button></div>
+  <div id="missionSaid" class="sub" style="margin-top:8px"></div>
+</div>
+<div id="menu" class="glass" hidden></div>
+<script>
+// Google's free 3D allowance runs out each day, and the only word of it is a console line. Catch that line so the
+// camera tiles can say so and fall back to the open map view (command.js drawTiles) instead of sitting blank.
+(() => {
+  const spent = a => { if (!window.G3D_SPENT && /limit reached/i.test(a.join(' ')) && /3D/.test(a.join(' '))) { window.G3D_SPENT = true; window.dispatchEvent(new Event('g3dspent')); } };
+  for (const k of ['warn', 'error']) { const was = console[k].bind(console); console[k] = (...a) => { spent(a.map(String)); was(...a); }; }
+})();
+</script>
+<script src="/gkey.js"></script>
+<script src="/command.js"></script>
+<script src="/chat_layer.js"></script><!-- team chat, direct messages, emergency banner and "Alert all" -->
+<script src="/route_layer.js"></script><!-- routes, live drone video, layers (route_layer.js) -->
+<script src="/ops_layer.js"></script><!-- mission chip, weather Go/Hold, drone health, no-fly zones (ops_layer.js) -->
+<script src="/draw_layer.js"></script>
+<script src="/panel_layer.js"></script><!-- the command panel layout, in the style of Fuselab's Drone Forge (panel_layer.js) --><!-- markers, shapes, measure, coordinates (shared with iTAK) -->
+</body>
+</html>

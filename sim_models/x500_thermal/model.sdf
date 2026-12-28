@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The X500 for woodland searches: x500_feed's colour camera exactly as it is (640x360, 15 a second, topic
+     drone_camera, so video.py and detector.py work unchanged) plus a thermal camera beside it, tilted down the same
+     45 degrees, for thermal.py to find warm bodies in. Gazebo's thermal camera (gz-sensors ThermalCameraSensor)
+     publishes 16-bit pictures (L_INT16) where each pixel is the temperature in kelvin divided by 0.01; anything
+     without a temperature of its own shows as the world's air temperature (its <atmosphere>, 288.15 K by default),
+     shaded a little by height. People get a body temperature from people_spawn.py's warm copies (THERMAL=1).
+     Kept small (320x240, 5 a second): the thermal pass is rendered by the same graphics chip as the colour one.
+     Its view is about as wide as the colour camera's (1.2 rad across) so a hot spot points the same way on both. -->
+<sdf version='1.9'>
+  <model name='x500_thermal'>
+    <include merge='true'>
+      <uri>x500</uri>
+    </include>
+    <link name="feed_camera_link">
+      <pose relative_to="base_link">0.12 0 0.20 0 0.785 0</pose>
+      <inertial><mass>0.01</mass><inertia><ixx>1e-6</ixx><iyy>1e-6</iyy><izz>1e-6</izz></inertia></inertial>
+      <sensor name="camera" type="camera">
+        <camera>
+          <horizontal_fov>1.2</horizontal_fov>
+          <image><width>640</width><height>360</height></image>
+          <clip><near>0.2</near><far>3000</far></clip>
+        </camera>
+        <always_on>1</always_on>
+        <update_rate>15</update_rate>
+        <topic>drone_camera</topic>
+      </sensor>
+    </link>
+    <joint name="FeedCameraJoint" type="fixed">
+      <parent>base_link</parent>
+      <child>feed_camera_link</child>
+    </joint>
+    <link name="thermal_camera_link">
+      <pose relative_to="base_link">0.12 0 0.16 0 0.785 0</pose>
+      <inertial><mass>0.01</mass><inertia><ixx>1e-6</ixx><iyy>1e-6</iyy><izz>1e-6</izz></inertia></inertial>
+      <sensor name="thermal" type="thermal">
+        <camera>
+          <horizontal_fov>1.2</horizontal_fov>
+          <image><width>320</width><height>240</height><format>L16</format></image>
+          <!-- 300 m: further away than that a person is under one thermal pixel; a short frustum also keeps the
+               world's air-temperature shading (gradient x frustum height) to about a kelvin -->
+          <clip><near>0.2</near><far>300</far></clip>
+        </camera>
+        <always_on>1</always_on>
+        <update_rate>5</update_rate>
+        <topic>drone_thermal</topic>
+      </sensor>
+    </link>
+    <joint name="ThermalCameraJoint" type="fixed">
+      <parent>base_link</parent>
+      <child>thermal_camera_link</child>
+    </joint>
+  </model>
+</sdf>

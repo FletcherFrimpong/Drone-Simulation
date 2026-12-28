@@ -35,6 +35,16 @@ class Flat:
         return self.lat0 + north / self.north_m, self.lon0 + east / self.east_m
 
 
+CURRENT = Path(__file__).parent / "place.txt"     # the place being flown now (switch_place.py writes it)
+DEFAULT_PLACE = "aberdeen"
+
+
+def current_place():
+    """The place being flown: the name in place.txt if it has a places/<name>.json, else Aberdeen."""
+    name = CURRENT.read_text().strip() if CURRENT.exists() else ""
+    return name if name and (PLACES / f"{name}.json").exists() else DEFAULT_PLACE
+
+
 def centre_of(place="aberdeen"):
     """The flat map for a place listed in places/<place>.json."""
     c = json.loads((PLACES / f"{place}.json").read_text())["centre"]

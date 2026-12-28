@@ -11,3 +11,8 @@ The code in this repository is under the MIT licence (LICENSE). It downloads and
 - The cockpit's 3D city and small map: Google Maps Platform (Photorealistic 3D Maps and the satellite map), with your own
   API key and under Google's terms.
 - The X500 drone model and the autopilot: PX4 (BSD 3-Clause), https://github.com/PX4/PX4-Autopilot
+- The people in the simulated world (sim_models/people): four models from Gazebo Fuel, Open Robotics' model library.
+  Three are CC0 1.0; MaleVisitorOnPhone is CC BY 4.0, by Wan Yi Seow, Open Robotics. Sources and the changes made
+  are listed in sim_models/people/SOURCES.md.
+- The person detector's model (YOLO11n, by Ultralytics, AGPL-3.0) is not in this repository: detector.py says how to
+  fetch and convert it on your own machine.

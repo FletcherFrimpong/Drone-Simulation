@@ -12,6 +12,29 @@ const fit = () => {
 };
 addEventListener('resize', fit); fit();
 
+// audit.py: who is at the controls. Asked once per browser session (remembered for next time), then sent as "by" with
+// every command, approve, stop and refuse this page and its panels post (not the sticks), for the audit log and the
+// flight record. With certs/roles.txt only an "approver" may approve a search: a refusal asks again on the next load.
+(() => {
+  if (!FILM && !sessionStorage.operatorAsked) {
+    const name = prompt('Your name, for the flight log (who commanded and approved):', localStorage.operator || '');
+    if (name !== null) localStorage.operator = name.trim().slice(0, 40);
+    sessionStorage.operatorAsked = '1';
+  }
+  const send = window.fetch.bind(window);
+  window.fetch = (url, opts) => {
+    if (opts && opts.method === 'POST' && typeof url === 'string' && url.startsWith('/') && url !== '/stick' && localStorage.operator) {
+      try {
+        const body = JSON.parse(opts.body || '{}');
+        if (body && typeof body === 'object' && !body.by) opts = { ...opts, body: JSON.stringify({ ...body, by: localStorage.operator }) };
+      } catch (e) { /* not JSON: sent as it is */ }
+    }
+    const sent = send(url, opts);
+    if (url === '/search/approve') sent.then(r => r.clone().json()).then(d => { if (/approver/.test(d.error || '')) delete sessionStorage.operatorAsked; }).catch(() => {});
+    return sent;
+  };
+})();
+
 const post = (path, body) => fetch(path, {method: 'POST', body: JSON.stringify(body)}).catch(() => {});
 
 // ---- the pictures, all from Google's photo-real 3D Aberdeen: the drone seen from just behind, or what its own camera sees
@@ -38,7 +61,7 @@ $('swap').onclick = e => {
 $('railview').onclick = swap;
 
 const GROUND = 10;      // Google's camera aims at heights above sea level; the beach front is about 10 m up
-const SIZE = 8;         // how many times life size the X500 is drawn, so it can be seen from a filming distance
+const LV = window.landingView;
 const LEGS = 0.228;                                               // the legs hang 0.228 m below the body
 const deg = a => ((a % 360) + 360) % 360;                         // Google takes every angle as 0–360
 function startReal() {                                            // loads Google's photo-real 3D map once
@@ -54,17 +77,33 @@ function startReal() {                                            // loads Googl
       $('g3d').append(real.map);
       // our own X500, built from Gazebo's meshes by make_drone_model.py, as one model each way: parked (blades still)
       // and flying (propellers as blurred discs, which is all a camera sees of a propeller turning 100 times a second)
-      const ground = lib.AltitudeMode ? lib.AltitudeMode.RELATIVE_TO_GROUND : 'RELATIVE_TO_GROUND';
+      const modes = lib.AltitudeMode || {};
+      // on the ground things sit on Google's bare ground, as the simulator's ground is (it has no trees). Google's visible
+      // surface (RELATIVE_TO_MESH) was tried: it includes the tree tops, and a drone parked under trees sat on the canopy.
+      // In the air the drone is placed by its height above sea level (see below)
+      const ground = modes.RELATIVE_TO_GROUND || 'RELATIVE_TO_GROUND';
+      real.modes = { surface: ground, absolute: modes.ABSOLUTE || 'ABSOLUTE', clamp: modes.CLAMP_TO_GROUND || 'CLAMP_TO_GROUND' };
       const at = { lat: place.lat0, lng: place.lon0, altitude: 1 };
-      const model = src => new lib.Model3DElement({ src: (window.MODELS || '') + src, position: at, altitudeMode: ground, scale: SIZE, orientation: { heading: 0, tilt: 0, roll: 0 } });
+      const model = src => new lib.Model3DElement({ src: (window.MODELS || '') + src, position: at, altitudeMode: ground, scale: 1, orientation: { heading: 0, tilt: 0, roll: 0 } });
       if (lib.Model3DElement) {
         real.parked = model('/models/drone_parked.glb');
         // the flying drone's propellers are motion-blur discs, as a camera sees blades turning 100 times a second.
         // Swapping between blur versions to show them turning was tried: Google's map then dropped the drone in about
         // half the frames while it drew each new version, so the drone stays one model
         real.flying = model('/models/drone_flying.glb');
-        real.shadow = new lib.Model3DElement({ src: (window.MODELS || '') + '/models/shadow.glb', position: at, altitudeMode: ground, scale: SIZE });
+        // in the air the drone is placed by its height above sea level, as the camera is and as the simulated drone
+        // flies (the simulator has the real ground, hills included). Placed above the ground beneath it instead, it rose
+        // and fell with every sea wall, bank and dune under it while the camera stayed level: bumps in the air
+        real.flying.altitudeMode = lib.AltitudeMode ? lib.AltitudeMode.ABSOLUTE : 'ABSOLUTE';
+        real.shadow = new lib.Model3DElement({ src: (window.MODELS || '') + '/models/shadow.glb', position: at, altitudeMode: ground, scale: 1 });
         [real.parked, real.shadow].forEach(m => real.map.append(m));
+      }
+      // landing cues (landing_view.js): a dark patch where the legs meet the ground, darker and sharper the nearer they are,
+      // and a thin line from the drone down to a ring on the ground while it flies
+      if (lib.Polygon3DElement && lib.Polyline3DElement) {
+        real.contact = new lib.Polygon3DElement({ altitudeMode: real.modes.clamp, fillColor: 'rgba(0,0,0,0)', strokeWidth: 0, drawsOccludedSegments: false });
+        real.drop = new lib.Polyline3DElement({ altitudeMode: ground, strokeColor: 'rgba(255,255,255,0.85)', strokeWidth: 2, outerColor: 'rgba(0,0,0,0.5)', outerWidth: 1 });
+        real.ring = new lib.Polyline3DElement({ altitudeMode: real.modes.clamp, strokeColor: 'rgba(255,255,255,0.85)', strokeWidth: 2, outerColor: 'rgba(0,0,0,0.5)', outerWidth: 1 });
       }
       requestAnimationFrame(glide);
       startSmallMap();
@@ -83,9 +122,51 @@ function put(el, name, value) {
   if (el['_' + name] !== key) { el['_' + name] = key; el[name] = value; }
 }
 function place3d(el, lat, lon, alt, orientation) { put(el, 'position', { lat, lng: lon, altitude: alt }); put(el, 'orientation', orientation); }
+// a circle of radius r metres round (lat, lon), as Google's map takes a ring of points
+function circle(lat, lon, r, points = 20) {
+  const mLat = r / 111320, mLon = mLat / Math.cos(lat * Math.PI / 180);
+  return Array.from({ length: points + 1 }, (_, i) => { const a = 2 * Math.PI * i / points; return { lat: lat + Math.cos(a) * mLat, lng: lon + Math.sin(a) * mLon }; });
+}
+// the landing cues, changed at most 10 times a second (each change makes Google redraw them): the contact patch under
+// the legs, darker and sharper the nearer the ground; in the air, a line down to a ring on the ground under the drone
+function landingCues(n, agl, landed, s) {
+  if (!real.contact) return;
+  const now = performance.now();
+  if (now - (real.cuesAt || 0) < 100) return;
+  real.cuesAt = now;
+  const dark = landed ? 0.8 : LV.contact(agl);
+  put(real.contact, 'fillColor', `rgba(0,0,0,${dark.toFixed(2)})`);
+  put(real.contact, 'outerCoordinates', circle(n.lat, n.lon, 0.2 * s));
+  real.dropOn = !landed && agl > 0.5;
+  if (real.dropOn) {
+    put(real.drop, 'coordinates', [{ lat: n.lat, lng: n.lon, altitude: agl }, { lat: n.lat, lng: n.lon, altitude: 0 }]);
+    put(real.ring, 'coordinates', circle(n.lat, n.lon, 0.5 * s));
+  }
+}
+// Google's surface and the simulator's ground (from AWS elevation tiles) can differ by a few metres: Google's own
+// height at the take-off spot is asked once per take-off spot, and the difference is added to every height above sea
+// level the view is given, so the drone lands on the road it shows. Used live only, never kept (Google's terms).
+// Needs the Elevation API on the key; without it the difference stays 0, as before.
+function groundOffset(w) {
+  const o = real.offset || (real.offset = { value: 0, key: '' });
+  if (w.amsl == null || w.lat == null || w.armed) return o.value;
+  const key = `${w.lat.toFixed(3)},${w.lon.toFixed(3)}`;
+  if (o.key === key || o.asking) return o.value;
+  o.asking = true;
+  google.maps.importLibrary('elevation').then(lib => new lib.ElevationService().getElevationForLocations({ locations: [{ lat: w.lat, lng: w.lon }] }))
+    .then(r => {
+      const g = r && r.results && r.results[0] && r.results[0].elevation;
+      const sim = w.amsl - w.height - LEGS;                // the simulator's ground at the take-off spot, above sea level
+      if (Number.isFinite(g) && Math.abs(g - sim) < 15) o.value = g - sim;
+      o.key = key;
+    })
+    .catch(() => { o.key = key; })
+    .finally(() => { o.asking = false; });
+  return o.value;
+}
 function showDrone(on, spinning) {                                // the drone itself is left out of its own camera's view
-  const shown = { parked: on && !spinning, flying: on && spinning, shadow: on };
-  for (const k in shown) if ((real[k].parentNode === real.map) !== shown[k]) shown[k] ? real.map.append(real[k]) : real[k].remove();
+  const shown = { parked: on && !spinning, flying: on && spinning, shadow: on, contact: on, drop: on && real.dropOn, ring: on && real.dropOn };
+  for (const k in shown) if (real[k] && (real[k].parentNode === real.map) !== shown[k]) shown[k] ? real.map.append(real[k]) : real[k].remove();
 }
 // how often the camera and drone move, in ms. When the drone was nine separate models, Google's map stopped drawing it
 // above 15 steps a second; as one model it holds at every screen frame (tested at 15, 30 and 60 a second), so the city
@@ -112,32 +193,52 @@ function glide() {                                                // the camera 
   const now = performance.now();
   if (chase && now - (real.moved || 0) < STEP - 4) return;
   real.moved = now;
+  // where the drone took off, in metres above sea level (the autopilot's height above sea level less its height above
+  // take-off); GROUND, a guess for the beach front, only until the first reading with both arrives
+  const home = (w.amsl != null ? w.amsl - w.height : GROUND + LEGS) + groundOffset(w);
   const h = Math.max(0, n.height), psi = n.heading * Math.PI / 180, mLat = 1 / 111320, mLon = mLat / Math.cos(n.lat * Math.PI / 180);
+  // metres between the legs and the ground below (the simulator's ground), eased like the height
+  const agl = Math.max(0, (w.clear != null ? w.clear : w.height) + (n.height - w.height));
+  const landed = !w.in_air;
+  const cam = LV.camera(landed ? 0 : agl, h);
   if (chase) {
     // Google's city is built from aircraft photos: it looks real from the air and lumpy up close, so the camera films
     // from behind and above like a chase drone, pulling back and looking further down as the drone climbs
-    real.map.center = { lat: n.lat, lng: n.lon, altitude: GROUND + Math.max(1, h) };
-    real.map.heading = deg(n.heading);
-    // low down the camera looks down more steeply, so it sits about 20 m above the drone and clear of the buildings
-    // around it (Google's map can't tell the camera to avoid them); higher up it levels out to show the horizon.
-    // Google's tilt is degrees from straight down: 50 is a steep look down, 68 a shallow one
-    real.map.tilt = 50 + Math.min(18, h * 0.45); real.map.range = 30 + h * 0.8;
+    // aimed a little above the legs (half a metre at touchdown, so the ground and the gap show under the drone)
+    real.map.center = { lat: n.lat, lng: n.lon, altitude: home - LEGS + h + 0.25 * (real.s || 1) + Math.max(0, 0.5 - h) };
+    real.map.heading = deg(n.heading + cam.turn);
+    // high up the camera sits behind and above, pulling back and levelling out as the drone climbs; below 40 m above
+    // the ground it comes lower and closer (landing_view.js), about 7 m back and 12 degrees below level at touchdown.
+    // Google's tilt is degrees from straight down: 50 is a steep look down, 78 nearly level
+    real.map.tilt = cam.tilt; real.map.range = cam.range;
   } else {
     // the drone's own camera: fixed to the body, looking straight ahead (it dips when the nose dips), held level like a gimbal
     const look = Math.max(20, Math.min(90, 90 + n.pitch)) * Math.PI / 180, r = 120;
-    const eye = GROUND + h + 0.25;
+    const eye = home + n.height + 0.25;
     real.map.center = { lat: n.lat + Math.cos(psi) * r * Math.sin(look) * mLat, lng: n.lon + Math.sin(psi) * r * Math.sin(look) * mLon, altitude: eye - r * Math.cos(look) };
     real.map.heading = deg(n.heading); real.map.tilt = look * 180 / Math.PI; real.map.range = r;
   }
   showDrone(chase, !!w.armed);
   if (!real.parked) return;
   const drone = w.armed ? real.flying : real.parked;
-  const body = h + LEGS * SIZE, pr = (n.pitch || 0) * Math.PI / 180, rr = (n.roll || 0) * Math.PI / 180;
+  // its size: enlarged far away so it can be seen, life size near the ground or the camera (landing_view.js), eased
+  const pixels = $('g3d').clientHeight || 400, fov = real.map.fov || 35;
+  const wanted = chase ? LV.scale(agl, real.map.range, fov, pixels, landed) : 1;
+  real.s = LV.ease(real.s, wanted, gap);
+  // Google redraws a model for every change: the size is only touched when it moved by about 3%
+  const s = Math.abs(Math.log(real.s / (real.drawn || 1))) > 0.03 ? (real.drawn = real.s) : (real.drawn || real.s);
+  [drone, real.shadow].forEach(m => { if (m._s !== s) { m._s = s; m.scale = s; } });
+  // the model is grown from its middle, so its middle is lifted by the legs' grown length: the feet stay on the ground.
+  // On the ground (parked, or landed with the motors running): on Google's visible surface. In the air: by its height
+  // above sea level, level with the camera (placed above the ground beneath it instead, it rose and fell with every
+  // sea wall and bank under it while the camera stayed level: bumps in the air)
+  put(drone, 'altitudeMode', landed ? real.modes.surface : real.modes.absolute);
+  const body = landed ? LEGS * s : home + n.height - LEGS + LEGS * s;
   const tilt = { heading: deg(n.heading), tilt: deg(n.pitch || 0), roll: deg(n.roll || 0) };
   place3d(drone, n.lat, n.lon, body, tilt);
-  // the shadow stays on the ground under the drone, shrinking as it climbs, gone by about 40 m
+  // the shadow: the drone's own size at every height (a shadow that shrank as it climbed read as the drone going away)
   put(real.shadow, 'position', { lat: n.lat, lng: n.lon, altitude: 0.15 });   // just above the ground, or Google's road surface hides half of it
-  put(real.shadow, 'scale', Math.round(SIZE * Math.max(0.05, 1 - h / 40) * 4) / 4);
+  landingCues(n, agl, landed, s);
   if (!real.shown) { real.shown = true; $('g3dmsg').textContent = ''; }
 }
 show();
@@ -148,6 +249,7 @@ const cmds = {KeyT: 'takeoff', KeyL: 'land', KeyH: 'home', Space: 'hold'};
 const flying = ['KeyW', 'KeyS', 'KeyA', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;      // a browser shortcut (Cmd+T, Cmd+L ...) is not a flight command
+  if (!$('pick').hidden) return;                        // the place picker is open: keys are for its search box
   if (cmds[e.code]) { e.preventDefault(); if (!e.repeat) post('/cmd', {name: cmds[e.code]}); }
   if (flying.includes(e.code)) { e.preventDefault(); down.add(e.code); }
   if (e.code === 'KeyV' && !e.repeat) swap();
@@ -257,7 +359,7 @@ function drawMap(t) {
   x.fillStyle = '#1b1b1d'; x.strokeStyle = '#fff'; x.lineWidth = 3; x.beginPath(); x.arc(0, 0, 18, 0, 7); x.fill(); x.stroke();
   x.rotate(t.heading * Math.PI / 180);
   x.fillStyle = '#fff'; x.beginPath(); x.moveTo(0, -11); x.lineTo(7, 8); x.lineTo(0, 4); x.lineTo(-7, 8); x.closePath(); x.fill();
-  $('maplbl').textContent = `${span} M ACROSS · CLICK TO ZOOM`;
+  $('maplbl').textContent = `${$('maplbl').dataset.place ? $('maplbl').dataset.place + ' · ' : ''}${span} M ACROSS · CLICK TO ZOOM`;
 }
 
 // ---- sound: made here from the drone's readings, no recordings. Four rotors that follow the throttle and beat against
@@ -333,10 +435,17 @@ function update(t) {
       real.vel = { lat: (t.vn || 0) * m, lon: (t.ve || 0) * m / Math.cos(t.lat * Math.PI / 180), h: t.climb || 0, turn: t.yaw_rate || 0, at: performance.now(), t_ms: t.t_ms };
     }
   }
-  if (t && t.lat) real.want = { lat: t.lat, lon: t.lon, height: t.height, heading: t.heading, roll: t.roll, pitch: t.pitch, armed: t.armed, throttle: t.throttle };
+  if (t && t.lat) real.want = { lat: t.lat, lon: t.lon, height: t.height, heading: t.heading, roll: t.roll, pitch: t.pitch, armed: t.armed, throttle: t.throttle, amsl: t.amsl, clear: t.clear, in_air: t.in_air };
   if (!t) { $('amber').textContent = 'WAITING FOR DRONE'; return; }
   const tilt = Math.hypot(t.roll, t.pitch);
-  $('amber').textContent = `${t.mode} • ${t.height.toFixed(1)} M`;
+  // the landing readout: height above the ground to a tenth of a metre and the climb, amber below 5 m, red below 1 m,
+  // and LANDED from the autopilot's own judgement (its landed state), as DJI's apps show it
+  const agl = t.clear != null ? Math.max(0, t.clear) : Math.max(0, t.height), climb = t.climb || 0;
+  const arrow = Math.abs(climb) < 0.1 ? '' : ` ${climb > 0 ? '▲' : '▼'}${Math.abs(climb).toFixed(1)}`;
+  $('amber').textContent = t.in_air ? `${t.mode} • ${agl.toFixed(1)} M UP${arrow}` : `${t.mode} • ${t.height.toFixed(1)} M`;
+  $('amber').className = 'amber' + (t.in_air && agl < 1 ? ' red' : t.in_air && agl < 5 ? ' low' : '');
+  $('landed').hidden = !!t.in_air;
+  $('landed').textContent = t.armed ? 'LANDED' : 'ON THE GROUND';
   // battery warning: a pill at the bottom of the view with a battery that empties, the percentage and what is happening;
   // the edge-of-the-map warning uses the same pill with a map pin instead of the battery
   $('alarm').hidden = !t.alarm;
@@ -431,6 +540,7 @@ const TOUR = [                      // east, north (metres from the world's cent
 const TOUR_HEIGHT = 45;
 const tour = {on: false, i: 0, hold: 0, sticks: {forward: 0, right: 0, up: 0, turn: 0}, landing: false};
 function startTour() {
+  if (picker.data && picker.data.current.place !== 'aberdeen') return 'the tour flies Aberdeen beach: choose Aberdeen first (P)';
   Object.assign(tour, {on: true, i: 0, hold: 0, landing: false});
   document.body.classList.add('tourcap');
   if (!lastTel || !lastTel.in_air) post('/cmd', {name: 'takeoff'});
@@ -462,3 +572,87 @@ function tourSticks() {
   for (const k in tour.sticks) if (Math.abs(tour.sticks[k]) < 0.02) tour.sticks[k] = 0;
   return tour.sticks;
 }
+
+// ---- the place picker (P): fly anywhere. Choosing a place builds it the first time (a minute or two: the real
+// ground out to 10 km and the buildings near the centre), then the simulator restarts there and this page reloads
+const picker = { data: null, country: null, target: null, timer: null, found: null };
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+function placeLabel(c) { return c && c.name ? (c.country ? `${c.name}, ${c.country}` : c.name) : '–'; }
+function loadPlaces() {
+  return fetch('/places').then(r => r.json()).then(d => {
+    picker.data = d;
+    const here = d.current;
+    $('pnow').textContent = `Flying at ${placeLabel(here)}. Pick a city, or search for any place.`;
+    $('where').textContent = here.place === 'aberdeen' ? 'Simulated · Aberdeen beach, live feed' : `Simulated · ${here.name}, live feed`;
+    if (here.place !== 'aberdeen') $('maplbl').dataset.place = here.name.toUpperCase();
+    if (d.switch && !d.switch.done && !d.switch.failed && Date.now() / 1000 - d.switch.at < 1800) followSwitch(d.switch);
+    return d;
+  });
+}
+function drawCountries() {
+  const list = picker.data.countries;
+  if (!picker.country) picker.country = (list.find(g => g.cities.some(c => c.place === picker.data.current.place)) || list[0]).country;
+  $('pcountries').innerHTML = list.map(g => `<div class="tap${g.country === picker.country && !picker.found ? ' on' : ''}" data-country="${esc(g.country)}">${esc(g.country)}</div>`).join('');
+  $('pcountries').querySelectorAll('[data-country]').forEach(el => el.onclick = () => { picker.country = el.dataset.country; picker.found = null; $('pq').value = ''; drawCountries(); drawCities(); });
+}
+function cityCard(c, i) {
+  const here = c.place === picker.data.current.place;
+  const badge = here ? '<em class="ok">YOU ARE HERE</em>' : c.built ? '<em class="ok">READY · ABOUT 30 S</em>' : '<em>FIRST VISIT · BUILT IN A MINUTE OR TWO</em>';
+  const sub = c.spot || [c.near, c.country].filter(Boolean).join(', ') + (c.kind ? ` · ${c.kind}` : '');
+  return `<div class="pc tap${here ? ' here' : ''}" data-i="${i}"><b>${esc(c.name)}</b><span>${esc(sub)}</span>${badge}</div>`;
+}
+function drawCities(note) {
+  const cities = picker.found || (picker.data.countries.find(g => g.country === picker.country) || {cities: []}).cities;
+  const title = picker.found ? (picker.found.length ? 'SEARCH RESULTS · FROM OPENSTREETMAP' : 'NOTHING FOUND: TRY ANOTHER NAME') : picker.country.toUpperCase();
+  $('pcities').innerHTML = `<h4>${esc(title)}</h4>` + cities.map(cityCard).join('') + (note ? `<div id="pmsg">${esc(note)}</div>` : '');
+  $('pcities').querySelectorAll('[data-i]').forEach(el => el.onclick = () => choosePlace(cities[+el.dataset.i]));
+}
+function openPicker() {
+  $('pick').hidden = false;
+  loadPlaces().then(() => { if ($('pstatus').hidden) { drawCountries(); drawCities(); } }).catch(() => { $('pcities').innerHTML = '<div id="pmsg">The steering program is not answering.</div>'; });
+  setTimeout(() => $('pq').focus(), 50);
+}
+function closePicker() { if ($('pstatus').hidden || $('pstatus').classList.contains('bad')) $('pick').hidden = true; }
+function choosePlace(c) {
+  if (c.place === picker.data.current.place) return closePicker();
+  post('/place', {place: c.place, name: c.name, country: c.country || '', lat: c.lat, lon: c.lon}).then(r => r && r.json()).then(r => {
+    if (!r) return drawCities('The steering program is not answering.');
+    if (r.error) return drawCities(r.error.charAt(0).toUpperCase() + r.error.slice(1) + '.');
+    followSwitch({place: r.place, name: r.name, stage: `Getting ready to fly at ${r.name}`});
+  });
+}
+function followSwitch(s) {
+  picker.target = s.place;
+  $('pick').hidden = false; $('pstatus').hidden = false; $('pstatus').classList.remove('bad'); $('pback').hidden = true;
+  $('pstage').textContent = s.stage; $('psub').textContent = 'The simulator restarts at the new place; this page reloads when it is ready.';
+  clearInterval(picker.timer);
+  picker.timer = setInterval(() => fetch('/switch').then(r => r.json()).then(d => {
+    const w = d.switch || {};
+    if (w.failed) {
+      clearInterval(picker.timer);
+      $('pstatus').classList.add('bad'); $('pstage').textContent = 'That place could not be opened';
+      $('psub').textContent = w.failed; $('pback').hidden = false;
+    } else if (w.done && d.current === picker.target) {
+      clearInterval(picker.timer); $('pstage').textContent = `Ready at ${w.name}`; setTimeout(() => location.reload(), 600);
+    } else if (w.stage) $('pstage').textContent = w.stage;
+  }).catch(() => { $('pstage').textContent = 'Restarting the simulator…'; }), 1000);
+}
+$('pback').onclick = () => { $('pstatus').hidden = true; loadPlaces().then(() => { drawCountries(); drawCities(); }); };
+$('railplace').onclick = openPicker;
+$('pclose').onclick = closePicker;
+let searchWait = null;
+$('pq').addEventListener('input', () => {
+  clearTimeout(searchWait);
+  const q = $('pq').value.trim();
+  if (q.length < 2) { picker.found = null; drawCountries(); drawCities(); return; }
+  searchWait = setTimeout(() => fetch('/places/search?q=' + encodeURIComponent(q)).then(r => r.json()).then(d => {
+    if ($('pq').value.trim() !== q) return;
+    picker.found = d.found; drawCountries(); drawCities(d.error);
+  }), 450);
+});
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (!$('pick').hidden) { if (e.code === 'Escape') closePicker(); return; }
+  if (e.code === 'KeyP' && !e.repeat) { e.preventDefault(); openPicker(); }
+});
+loadPlaces().catch(() => 0);

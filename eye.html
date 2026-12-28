@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Drone eye">
+<meta name="theme-color" content="#000">
+<title>Drone eye</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; font: 13px -apple-system, system-ui, sans-serif; overflow: hidden; }
+  #g3d, gmp-map-3d { position: fixed; inset: 0; }
+  /* the readout sits at the top: Google's logo and credits are at the bottom and must never be covered */
+  #hud { position: fixed; top: max(8px, env(safe-area-inset-top)); left: 8px; right: 8px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; z-index: 2; }
+  #hud span { background: rgba(0,0,0,.55); border-radius: 8px; padding: 4px 8px; font-variant-numeric: tabular-nums; }
+  #live.on { background: #1f7a3a; } #live.off { background: #8a2a1f; }
+  #msg { position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; color: #ccc; z-index: 1; }
+</style>
+</head><body>
+<div id="g3d"></div>
+<div id="msg">Starting Google's 3D city…</div>
+<div id="hud"><span id="live" class="off">NO SIGNAL</span><span id="alt">— m</span><span id="spd">— m/s</span><span id="hdg">—°</span></div>
+<script src="/gkey.js"></script>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const deg = a => ((a % 360) + 360) % 360;
+const LOOK_DOWN = 25;      // degrees below the horizon, as the drone's camera in the simulator (and the iTAK video) looks
+const RANGE = 120;         // metres from the eye to the point Google's camera aims at
+const POLL = 100;          // ms between readings from the cockpit
+let map = null, want = null, now = null, vel = null, lastTick = 0, lastSeen = 0, shownAt = '';
+
+function start() {
+  if (!window.GKEY) { $('msg').textContent = 'No Google Maps key is saved on the Mac (.google_maps_key).'; return; }
+  window.gReady = async () => {
+    try {
+      const lib = await google.maps.importLibrary('maps3d');
+      await customElements.whenDefined('gmp-map-3d');
+      map = new lib.Map3DElement({ center: { lat: 0, lng: 0, altitude: 300 }, range: RANGE, tilt: 90 - LOOK_DOWN, heading: 0,
+                                   mode: lib.MapMode ? lib.MapMode.SATELLITE : 'SATELLITE', defaultUIHidden: true });
+      $('g3d').append(map);
+      $('msg').textContent = 'Waiting for the drone…';
+      requestAnimationFrame(glide);
+    } catch (e) { $('msg').textContent = 'Google 3D did not start: ' + e.message; }
+  };
+  window.gm_authFailure = () => { $('msg').textContent = 'Google refused the key: it may only be allowed for the Mac\'s own pages.'; };
+  const s = document.createElement('script');
+  s.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(window.GKEY)}&v=weekly&libraries=maps3d&loading=async&callback=gReady`;
+  s.onerror = () => { $('msg').textContent = 'Could not reach Google Maps.'; };
+  document.head.append(s);
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/pose', { cache: 'no-store' });
+    const p = await r.json();
+    if (p.link && p.lat) {
+      want = p; lastSeen = performance.now();
+      // the autopilot's own speeds, so the view carries on smoothly between readings
+      const mLat = 1 / 111320, mLon = mLat / Math.cos(p.lat * Math.PI / 180);
+      vel = { lat: (p.vn || 0) * mLat, lon: (p.ve || 0) * mLon, h: p.climb || 0, turn: p.yaw_rate || 0, at: performance.now() };
+      $('alt').textContent = `${p.height.toFixed(0)} m`;
+      $('spd').textContent = `${(p.speed || 0).toFixed(1)} m/s`;
+      $('hdg').textContent = `${deg(p.heading).toFixed(0)}°`;
+    }
+  } catch (e) { /* the Mac is out of reach for a moment: the next reading will do */ }
+  const live = performance.now() - lastSeen < 2000;
+  $('live').textContent = live ? 'LIVE' : 'NO SIGNAL';
+  $('live').className = live ? 'on' : 'off';
+  setTimeout(poll, POLL);
+}
+
+function glide() {
+  requestAnimationFrame(glide);
+  if (!map || !want) return;
+  if ($('msg').style.display !== 'none') $('msg').style.display = 'none';
+  const t = performance.now(), gap = Math.min(0.25, (t - (lastTick || t)) / 1000); lastTick = t;
+  const w = want, n = now || (now = { ...w }), f = 1 - Math.exp(-gap / 0.08);
+  const ahead = vel ? Math.min(0.5, (t - vel.at) / 1000) : 0;
+  n.lat += (w.lat + (vel ? vel.lat * ahead : 0) - n.lat) * f;
+  n.lon += (w.lon + (vel ? vel.lon * ahead : 0) - n.lon) * f;
+  n.height += (w.height + (vel ? vel.h * ahead : 0) - n.height) * f;
+  n.heading += (((w.heading + (vel ? vel.turn * ahead : 0) - n.heading) % 360 + 540) % 360 - 180) * f;
+  n.pitch = (n.pitch || 0) + ((w.pitch || 0) - (n.pitch || 0)) * f;
+  n.amsl = w.amsl;
+  // the eye: the drone's height above sea level, as Google's map counts heights
+  const eye = (w.amsl != null ? w.amsl - w.height : 10) + n.height + 0.25;
+  const look = Math.max(20, Math.min(89, 90 - LOOK_DOWN + n.pitch)) * Math.PI / 180;    // from straight down
+  const psi = n.heading * Math.PI / 180, mLat = 1 / 111320, mLon = mLat / Math.cos(n.lat * Math.PI / 180);
+  const c = { lat: n.lat + Math.cos(psi) * RANGE * Math.sin(look) * mLat,
+              lng: n.lon + Math.sin(psi) * RANGE * Math.sin(look) * mLon,
+              altitude: eye - RANGE * Math.cos(look) };
+  // Google's map starts its drawing again whenever the camera is touched: a phone that is told the same place every
+  // frame never gets past the rough first pass. So the camera only moves when it has moved (2 cm, a tenth of a degree)
+  const key = [Math.round(c.lat * 5e6), Math.round(c.lng * 5e6), Math.round(c.altitude * 50), Math.round(deg(n.heading) * 10), Math.round(look * 573)].join();
+  if (key === shownAt) return;
+  shownAt = key;
+  map.center = c; map.heading = deg(n.heading); map.tilt = look * 180 / Math.PI; map.range = RANGE;
+}
+
+document.addEventListener('visibilitychange', () => { lastTick = 0; });
+start();
+poll();
+</script>
+</body></html>

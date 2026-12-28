@@ -15,7 +15,7 @@
     .venv/bin/python drone.py set NAME VALUE      change an autopilot setting, e.g. set NAV_RCL_ACT 2
     .venv/bin/python drone.py get NAME            read an autopilot setting
 
-The simulator must be running first: ./run_gazebo_world.sh aberdeen
+The simulator must be running first: ./start_all.sh
 """
 import math
 import subprocess
@@ -36,7 +36,7 @@ A full pack again: the page's FIT A FULL BATTERY with the drone on the ground, o
 NEEDS = {"goto": 3, "square": 2, "set": 2, "get": 1, "break": 1, "fix": 1,       # how many values each command needs
          "forward": 1, "back": 1, "left": 1, "right": 1, "up": 1, "down": 1, "turn": 1}
 
-HERE_MAP = geo.centre_of("aberdeen")     # latitude and longitude to metres from the world's centre
+HERE_MAP = geo.centre_of(geo.current_place())   # metres from the centre of the place being flown (place.txt)
 BIN = Path(__file__).parent / "PX4-Autopilot/build/px4_sitl_default/bin"
 
 
@@ -66,7 +66,7 @@ def connect():
         if m is not None and m.type != mavutil.mavlink.MAV_TYPE_GCS and m.autopilot != mavutil.mavlink.MAV_AUTOPILOT_INVALID:
             link.target_system, link.target_component = m.get_srcSystem(), m.get_srcComponent()
             return link
-    sys.exit("No drone heard. Start the simulator first: ./run_gazebo_world.sh aberdeen")
+    sys.exit("No drone heard. Start the simulator first: ./start_all.sh")
 
 
 def latest(link, kind, timeout=5):

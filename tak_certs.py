@@ -3,8 +3,10 @@
     .venv/bin/python tak_certs.py Kwaw                       # makes certs/packages/Kwaw_iTAK.zip
     .venv/bin/python tak_certs.py Ama --host 192.168.0.32    # the address phones use to reach this Mac
 
-Open the zip on the iPhone (AirDrop it, then share it to iTAK): iTAK sets up the server from it, so nobody types a
-username or password. Each person gets their own certificate, so one lost phone can be cut off alone (delete
+AirDrop the zip to the iPhone (it lands in Files > Downloads), then in iTAK: Settings > Network > Servers > + >
+Upload Server Package, and pick it. iTAK sets up the server from it, so nobody types a username or password (the
+other choices, "Connect with credentials" and "Scan QR", enrol on port 8446, which this setup does not have).
+The layout and settings match OpenTAKServer's iTAK package, which is known to work: a flat zip, cert/ paths. Each person gets their own certificate, so one lost phone can be cut off alone (delete
 certs/people/<name>.* and add the name to certs/revoked.txt).
 
 Everything lands in certs/, which git ignores: ca.key there is the key to the whole team, so it never leaves this Mac.
@@ -81,9 +83,10 @@ def issue(ca_key, ca_cert, key, cn, days, usage, sans=()):
     return b.sign(ca_key, hashes.SHA256())
 
 
-def team_ca():
-    """The team's certificate authority: made once, kept in certs/."""
-    key_path, cert_path = CERTS / "ca.key", CERTS / "ca.pem"
+def team_ca(folder=None):
+    """The team's certificate authority: made once, kept in certs/ (or folder, for the tests)."""
+    folder = Path(folder or CERTS)
+    key_path, cert_path = folder / "ca.key", folder / "ca.pem"
     if key_path.exists() and cert_path.exists():
         return load_key(key_path), load_cert(cert_path)
     key = new_key()
@@ -103,9 +106,10 @@ def team_ca():
     return key, cert
 
 
-def server_cert(ca_key, ca_cert, host):
+def server_cert(ca_key, ca_cert, host, folder=None):
     """This Mac's certificate for port 8089, naming the address phones use. Remade when the address changes."""
-    key_path, cert_path = CERTS / "server.key", CERTS / "server.pem"
+    folder = Path(folder or CERTS)
+    key_path, cert_path = folder / "server.key", folder / "server.pem"
     try:
         sans = [x509.IPAddress(ipaddress.ip_address(host))]
     except ValueError:
@@ -157,21 +161,22 @@ def config_pref(host, person, password):
 """
 
 
-def make_package(person, host):
+def make_package(person, host, folder=None):
     """certs/packages/<person>_iTAK.zip: config.pref, <person>.p12 (their certificate) and truststore-root.p12
     (the team CA, so iTAK trusts this Mac). Laid out flat, as OpenTAKServer's iTAK packages are."""
-    for d in (CERTS, CERTS / "people", CERTS / "packages"):
+    folder = Path(folder or CERTS)    # certs/; tak_join.py's tests pass a temp folder
+    for d in (folder, folder / "people", folder / "packages"):
         d.mkdir(exist_ok=True)
         d.chmod(0o700)
-    ca_key, ca_cert = team_ca()
-    server_cert(ca_key, ca_cert, host)
+    ca_key, ca_cert = team_ca(folder)
+    server_cert(ca_key, ca_cert, host, folder)
     key = new_key()
     cert = issue(ca_key, ca_cert, key, person, 365, ExtendedKeyUsageOID.CLIENT_AUTH)
-    save_cert(cert, CERTS / "people" / f"{person}.pem")
+    save_cert(cert, folder / "people" / f"{person}.pem")
     password = secrets.token_urlsafe(12)
     client_p12 = pkcs12.serialize_key_and_certificates(person.encode(), key, cert, [ca_cert], legacy(password))
     trust_p12 = pkcs12.serialize_key_and_certificates(b"truststore-root", None, None, [ca_cert], legacy(password))
-    out = CERTS / "packages" / f"{person}_iTAK.zip"
+    out = folder / "packages" / f"{person}_iTAK.zip"
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("config.pref", config_pref(host, person, password))
         z.writestr(f"{person}.p12", client_p12)
@@ -197,7 +202,8 @@ def main():
     host = a.host or this_macs_address()
     out = make_package(a.person, host)
     print(f"connection file for {a.person}: {out}\n"
-          f"  AirDrop it to their iPhone, then share it to iTAK. It connects to {host}:{SSL_PORT}.\n"
+          f"  AirDrop it to their iPhone, then in iTAK: Settings > Network > Servers > + > Upload Server Package.\n"
+          f"  It connects to {host}:{SSL_PORT}; picture.log shows the phone joining, or why it was turned away.\n"
           f"  It holds their private key: send it only to them, and delete it from wherever it was sent through.")
 
 

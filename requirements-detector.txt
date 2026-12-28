@@ -1,0 +1,12 @@
+# detector.py's own Python environment, .detvenv (Python 3.12), apart from .venv and .camvenv:
+#   uv venv --python 3.12 .detvenv && uv pip install --python .detvenv/bin/python -r requirements-detector.txt
+# What detector.py imports when it runs:
+onnxruntime==1.32.0
+numpy==2.5.5
+pillow==13.0.0
+# Only to turn the official yolo11n.pt into models/yolo11n.onnx once (see detector.py's docstring); not used when running.
+# It brings torch (about 700 MB of the environment's 810 MB).
+ultralytics==8.4.263
+torch==2.16.0
+onnx==1.24.0
+onnxslim==0.1.101

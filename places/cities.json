@@ -1,0 +1,38 @@
+{
+ "about": "The cockpit's ready list of places to fly, by country. Each centre is an open park or square, so the drone starts clear of buildings. Any other place can be found with the cockpit's search.",
+ "countries": [
+  {"country": "Australia", "cities": [
+   {"name": "Sydney", "spot": "The Domain, by the harbour", "lat": -33.8665, "lon": 151.2153}]},
+  {"country": "Canada", "cities": [
+   {"name": "Toronto", "spot": "Queen's Park", "lat": 43.6629, "lon": -79.3931}]},
+  {"country": "France", "cities": [
+   {"name": "Paris", "spot": "Champ de Mars, by the Eiffel Tower", "lat": 48.8556, "lon": 2.2986}]},
+  {"country": "Germany", "cities": [
+   {"name": "Berlin", "spot": "Tiergarten, by the Brandenburg Gate", "lat": 52.5145, "lon": 13.3701}]},
+  {"country": "Ghana", "cities": [
+   {"name": "Accra", "spot": "Independence Square", "lat": 5.5467, "lon": -0.1926}]},
+  {"country": "Italy", "cities": [
+   {"name": "Rome", "spot": "Circus Maximus", "lat": 41.8859, "lon": 12.4853}]},
+  {"country": "Japan", "cities": [
+   {"name": "Tokyo", "spot": "Imperial Palace outer garden", "lat": 35.6797, "lon": 139.7590}]},
+  {"country": "Kenya", "cities": [
+   {"name": "Nairobi", "spot": "Uhuru Park", "lat": -1.2885, "lon": 36.8160}]},
+  {"country": "Netherlands", "cities": [
+   {"name": "Amsterdam", "spot": "Museumplein", "lat": 52.3577, "lon": 4.8818}]},
+  {"country": "South Africa", "cities": [
+   {"name": "Cape Town", "spot": "Company's Garden", "lat": -33.9273, "lon": 18.4168}]},
+  {"country": "Spain", "cities": [
+   {"name": "Barcelona", "spot": "Parc de la Ciutadella", "lat": 41.3882, "lon": 2.1869}]},
+  {"country": "United Arab Emirates", "cities": [
+   {"name": "Dubai", "spot": "Burj Park, by the Burj Khalifa", "lat": 25.1953, "lon": 55.2734}]},
+  {"country": "United Kingdom", "cities": [
+   {"name": "Aberdeen", "spot": "The beach, by the Beach Ballroom", "lat": 57.1553, "lon": -2.078, "place": "aberdeen"},
+   {"name": "Edinburgh", "spot": "Princes Street Gardens, below the castle", "lat": 55.9506, "lon": -3.2000},
+   {"name": "London", "spot": "Horse Guards Parade, by St James's Park", "lat": 51.50475, "lon": -0.12815},
+   {"name": "Manchester", "spot": "Piccadilly Gardens", "lat": 53.4810, "lon": -2.2365}]},
+  {"country": "United States", "cities": [
+   {"name": "Chicago", "spot": "Grant Park", "lat": 41.8757, "lon": -87.6200},
+   {"name": "New York", "spot": "Central Park, the Great Lawn", "lat": 40.7812, "lon": -73.9665},
+   {"name": "San Francisco", "spot": "Civic Center Plaza", "lat": 37.7794, "lon": -122.4180}]}
+ ]
+}

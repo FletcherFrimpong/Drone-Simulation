@@ -1,7 +1,19 @@
-# Drone simulator: Aberdeen beach
+# Drone Simulation: fly anywhere, search with several drones
 
-A PX4 autopilot flying a quadcopter over Google's photo-real 3D Aberdeen. You fly it from a web page with the keyboard
-or a game controller, and your team can watch it live on their phones in iTAK or ATAK.
+A PX4 autopilot flying quadcopters over Google's photo-real 3D cities. You fly one from a web page with the keyboard
+or a game controller, or run several at once from a command view: draw a search area, the drones share it between
+them, their cameras look for people, and your team follows it all live on their phones in iTAK or ATAK.
+
+It began as one drone over Aberdeen beach, and Aberdeen is still the place it starts in. The cockpit's place picker
+moves the whole simulator to any other city.
+
+![The command view during a three-drone search of a park in Tokyo](docs/media/command-view.jpg)
+
+Above: the command view (`http://localhost:8091/command`) with three simulated drones searching a park, each flying
+its own strip. Satellite map © Google. The camera panel shows the open map view (OpenStreetMap) because Google's free
+daily 3D allowance had run out when the picture was taken; with allowance left it shows Google's 3D city.
+
+## The cockpit
 
 Everything you see in the cockpit comes from Google: the 3D city in both views (**Drone**, following from just behind,
 and **Camera**, what the drone's own camera sees) and the satellite map in the corner. Gazebo runs unseen underneath,
@@ -10,8 +22,8 @@ for the physics: a 1.4 km square copy of the beach built from open map data, wit
 
 ![The cockpit flying over Aberdeen's Beach Ballroom](docs/media/tour-preview.gif)
 
-**Watch the tour:** [the beach tour at 4× speed (2 min 21 s)](https://github.com/FletcherFrimpong/aberdeen-drone-sim/releases/download/v1.0/aberdeen-drone-tour-4x.mp4)
-or [the whole flight in real time (9 min 26 s)](https://github.com/FletcherFrimpong/aberdeen-drone-sim/releases/download/v1.0/aberdeen-drone-tour-full.mp4).
+**Watch the tour:** [the beach tour at 4× speed (2 min 21 s)](https://github.com/FletcherFrimpong/Drone-Simulation/releases/download/v1.0/aberdeen-drone-tour-4x.mp4)
+or [the whole flight in real time (9 min 26 s)](https://github.com/FletcherFrimpong/Drone-Simulation/releases/download/v1.0/aberdeen-drone-tour-full.mp4).
 The page's tour pilot flies it, moving the on-screen sticks the way a person would: type `startTour()` in the
 browser's console on the steering page, and any key or drag hands control back to you.
 
@@ -55,6 +67,33 @@ your first click or key press; the SOUND button or the M key switches it off and
 
 From a terminal instead of the page: `.venv/bin/python drone.py takeoff`, `drone.py goto EAST NORTH HEIGHT`,
 `drone.py turn DEGREES`, `drone.py land`. Cross the area at 45 m or more and then come down: buildings are solid.
+
+## Search with several drones
+
+```sh
+DRONES=3 ./start_all.sh                 # three drones; or press "+ Drone" in the command view to add one while running
+                                        #   the command view: http://localhost:8091/command
+```
+
+- **Draw a search.** Press Draw search, click the corners of the area, choose the drones. The area is split into
+  strips, one per drone, each flown as a lawnmower pattern sized so the camera sees all of it (`search_plan.py`).
+- **Finds.** A person detector (`detector.py`, a small YOLO model run with ONNX Runtime) looks at every drone's camera
+  picture. A possible person becomes a numbered find with its picture. Confirm it, call it a false alarm, or send the
+  drone back to circle it, from the Finds list or by typing `confirm 2`, `false 2` or `look 2` in the team chat. The
+  same words work from a phone. `MODEL=x500_thermal ./start_all.sh` adds a thermal camera for woodland (`thermal.py`).
+- **Staying safe.** Drones about to come too close are held apart (`separation.py`). No-fly zones drawn on the map are
+  refused by every drone (`nofly.py`). The weather panel gives a Go or Hold call from live weather at the search area
+  (`weather.py`). When a drone leaves its strip early on a low battery, an idle one takes over (`relief.py`).
+- **Records.** Every request to a drone, who made it and what came of it goes in an audit log (`audit.py`), and each
+  flight gets a record (`flightlog.py`). The search can be exported for other mapping tools (`export.py`).
+- **Training.** `TRAINING.md` is a find-the-hidden-person session for search teams, with scoring; `EXERCISES.md` is
+  seven short drills on how an autopilot behaves; `scenarios/` has ready-made searches.
+
+The person detector has its own Python environment and model file, neither kept here: see the top of `detector.py`
+and `requirements-detector.txt`. Without it everything else still runs; the Finds list says the detector is off.
+
+`HARDWARE.md` describes two ways to point the same cockpit at a real PX4 drone. Neither has been tried on a real
+aircraft.
 
 ## Share the flight with your team (iTAK, ATAK)
 
@@ -116,6 +155,15 @@ Another place: add `places/<name>.json` with at least a `centre`, or give a lati
 | `picture.py` | Shares the drone and the team's positions with TAK apps (iTAK, ATAK, WinTAK) |
 | `tak_certs.py` | The team's certificates and each person's iTAK connection file |
 | `drone.py` | Flying from the command line |
+| `command.py`, `command.html`, `command.js`, `*_layer.js` | The command view: every drone, the team, searches, finds and the event log on one screen |
+| `search_plan.py`, `search_run.py` | Planning a search area into strips and flying them |
+| `detector.py`, `finds.py`, `tak_finds.py`, `thermal.py` | Spotting people in the camera pictures and sharing the finds |
+| `separation.py`, `nofly.py`, `weather.py`, `relief.py` | Keeping drones apart, no-fly zones, the weather call, handing over a strip |
+| `tak_enroll.py`, `tak_join.py` | Signing a phone up with one QR scan (`ENROLL.md`), and watch-only links |
+| `audit.py`, `flightlog.py`, `export.py` | The audit log, flight records and exports |
+| `switch_place.py`, `places/cities.json` | Moving the simulator to another city from the cockpit's place picker |
+| `people.py`, `sim_models/people/` | The people placed in the world for the cameras to find |
+| `verify.sh`, `verify_live.py` | One command that runs the tests and lint and, with `--live`, opens both pages in a browser and saves screenshots |
 | `tests/` | Quick checks: `.venv/bin/python -m unittest discover tests`; lint with `uvx ruff check .` |
 
 ## Setting up on a new Mac
@@ -172,7 +220,12 @@ buildings stand below street level) were written from looking at the area, inclu
   (6 m at 7 km), so a whole-city world needs tiles, each with its own centre.
 - Wall colours, storeys and windows come from the map's tags and the place file, so they are sensible guesses, not
   surveyed fact.
-- The sea is flat painted ground. There is no wind or weather.
+- The sea is flat painted ground. The simulated air is still: the weather panel reports the real weather at the
+  place but does not blow the drones about.
+- The multi-drone search, finds and team sharing have been run in the simulator only, with up to four drones on one
+  Mac.
+- Google's free tier has a daily allowance for the 3D view. When it runs out the command view says so on each camera
+  panel and shows the open map view for the first drone instead; the cockpit's 3D view stays empty until it resets.
 - Outside the 1.4 km square the ground is flat, at sea level, and nothing on it is solid: the drone flies through
   Google's buildings and hills there.
 - The cockpit needs the internet and a Google Maps key to show anything; Google bills per map load (one person flying

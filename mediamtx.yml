@@ -1,0 +1,39 @@
+# The stream server for the drone's live video (video.py publishes to it; start_all.sh starts it).
+# RTSP on port 8554: TAK apps (iTAK, ATAK) play rtsp://<this Mac>:8554/drone (unchanged).
+# HLS on port 8888, for the command view's "Live video" (route_layer.js): http://localhost:8888/drone/index.m3u8, which
+# Safari / WebKit plays natively in a <video>. Everything else is switched off.
+logLevel: info          # info: each phone that opens or closes the video is logged
+rtsp: yes
+rtspAddress: :8554
+rtspTransports: [tcp, udp]
+rtmp: no
+hls: yes
+hlsAddress: :8888
+# fmp4, not lowLatency: mediamtx (v1.23 here) supports Low-Latency HLS, but its own notes say Apple devices need HTTPS
+# for it, and the command view is plain http://localhost. Segments follow video.py's key frames (every 2 s), so the
+# picture runs a few seconds behind; iTAK's RTSP stays the low-delay view.
+hlsVariant: fmp4
+hlsSegmentCount: 3
+hlsSegmentDuration: 1s
+hlsAlwaysRemux: yes     # keep the stream ready, so "Live video" starts at once rather than after a few seconds
+hlsAllowOrigins: ['http://localhost:8091', 'http://127.0.0.1:8091']    # the command view (a <video> needs none; hls.js would)
+webrtc: no
+srt: no
+moq: no
+api: no
+metrics: no
+pprof: no
+playback: no
+paths:
+  drone:
+    source: publisher
+# only this Mac may publish (video.py); anyone on the Wi-Fi may watch (no password: a home network only)
+authMethod: internal
+authInternalUsers:
+  - user: any
+    ips: ['127.0.0.1', '::1']
+    permissions:
+      - action: publish
+  - user: any
+    permissions:
+      - action: read

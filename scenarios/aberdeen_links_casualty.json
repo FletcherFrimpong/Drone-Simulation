@@ -1,0 +1,48 @@
+{
+ "place": "aberdeen",
+ "title": "Casualty on the Links, Aberdeen beach",
+ "brief": {
+  "last_seen": {
+   "lat": 57.1553,
+   "lon": -2.078991
+  },
+  "description": "A walker phoned 999: their friend collapsed on the grass between the esplanade and the Links and then lost sight of them. Light T-shirt and jeans, lying down. A second person who went to help, in grey, is sitting with them or nearby.",
+  "area": [
+   [
+    57.153953,
+    -2.079983
+   ],
+   [
+    57.153953,
+    -2.076843
+   ],
+   [
+    57.156647,
+    -2.076843
+   ],
+   [
+    57.156647,
+    -2.079983
+   ]
+  ]
+ },
+ "people": {
+  "spots": [
+   {
+    "lat": 57.154671,
+    "lon": -2.078677,
+    "kind": "standing_person",
+    "pose": "lying",
+    "yaw": 30
+   },
+   {
+    "lat": 57.155776,
+    "lon": -2.079685,
+    "kind": "rescue_randy_sitting",
+    "pose": "sitting",
+    "yaw": -120
+   }
+  ]
+ },
+ "time_limit_min": 20
+}

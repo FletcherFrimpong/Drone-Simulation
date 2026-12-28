@@ -1,0 +1,35 @@
+{
+ "place": "tokyo",
+ "title": "Two runners overdue, west gardens",
+ "brief": {
+  "last_seen": {
+   "lat": 35.67952,
+   "lon": 139.758558
+  },
+  "description": "Two people out running who did not come back. A man in a light T-shirt and blue jeans (he twisted an ankle earlier and may be lying down) and a woman in a light grey top and blue trousers. Probably still together, but they may have split up to get help.",
+  "area": [
+   [
+    35.678438,
+    139.756128
+   ],
+   [
+    35.678438,
+    139.758448
+   ],
+   [
+    35.680241,
+    139.758448
+   ],
+   [
+    35.680241,
+    139.756128
+   ]
+  ]
+ },
+ "people": {
+  "seed": "pair-1",
+  "count": 2,
+  "inside_area": true
+ },
+ "time_limit_min": 30
+}

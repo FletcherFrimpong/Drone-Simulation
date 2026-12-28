@@ -43,12 +43,31 @@ class DroneEvent(unittest.TestCase):
         self.assertAlmostEqual(picture.parse_time(ev.get("stale")) - picture.parse_time(ev.get("time")),
                                picture.DRONE_STALE, places=1)
 
+    def test_times_carry_milliseconds_as_tak_apps_expect(self):
+        self.assertEqual(picture.stamp(1798300000.1239), "2026-12-26T15:46:40.123Z")
+
     def test_no_position_means_no_event(self):
         self.assertIsNone(picture.drone_event(None, NOW, 50.3))
         self.assertIsNone(picture.drone_event({"lat": 57.1}, NOW, 50.3))
 
     def test_the_place_file_gives_aberdeens_geoid(self):
         self.assertAlmostEqual(picture.geoid_height("aberdeen"), 50.3, places=1)
+
+
+class Video(unittest.TestCase):
+    def test_the_marker_carries_the_feed(self):
+        detail = picture.video_detail("192.168.0.32")
+        tel = {"lat": 57.15, "lon": -2.08, "amsl": 40.0, "heading": 90, "speed": 3.0, "height": 30, "in_air": True}
+        ev = ET.fromstring(picture.drone_event(tel, 1000.0, 50.3, extra=detail))
+        video = ev.find("detail/__video")
+        self.assertEqual(video.get("url"), "rtsp://192.168.0.32:8554/drone")
+        entry = video.find("ConnectionEntry")
+        self.assertEqual((entry.get("protocol"), entry.get("address"), entry.get("port"), entry.get("path")),
+                         ("rtsp", "192.168.0.32", "8554", "/drone"))
+
+    def test_no_stream_server_means_no_link(self):
+        with unittest.mock.patch.object(picture.socket, "create_connection", side_effect=OSError):
+            self.assertFalse(picture.video_running())
 
 
 class FromPhones(unittest.TestCase):
@@ -107,9 +126,26 @@ class Stream(unittest.TestCase):
         self.assertIn(b'uid="phone-1"', got)
         self.assertIn("phone-1", p.entities)
 
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_a_ping_gets_a_pong_and_is_not_passed_on(self):
+        async def run():
+            p = picture.Picture(50.3)
+            server = await asyncio.start_server(p.client, "127.0.0.1", 0)
+            port = server.sockets[0].getsockname()[1]
+            r1, w1 = await asyncio.open_connection("127.0.0.1", port)
+            r2, w2 = await asyncio.open_connection("127.0.0.1", port)
+            await asyncio.sleep(0.1)
+            w1.write(phone(uid="phone-1-ping", kind="t-x-c-t").encode())
+            await w1.drain()
+            got = await asyncio.wait_for(r1.read(4096), 2)
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(r2.read(4096), 0.3)
+            for w in (w1, w2):
+                w.close()
+            server.close()
+            return got, p
+        got, p = asyncio.run(run())
+        self.assertEqual(ET.fromstring(got).get("type"), "t-x-c-t-r")
+        self.assertEqual(p.entities, {})
 
 
 class Encrypted(unittest.TestCase):
@@ -168,7 +204,7 @@ class Encrypted(unittest.TestCase):
         async def run():
             p = picture.Picture(50.3)
             p.drone_xml = picture.drone_event(TEL, NOW, 50.3)
-            server = await asyncio.start_server(p.client, "127.0.0.1", 0, ssl=picture.tls_context(self.folder))
+            server = await asyncio.start_server(p.secure(picture.tls_context(self.folder)), "127.0.0.1", 0)
             port = server.sockets[0].getsockname()[1]
             ctx = ssl.create_default_context(cafile=str(self.folder / "ca.pem"))
             if with_cert:
@@ -189,3 +225,7 @@ class Encrypted(unittest.TestCase):
 
     def test_a_phone_without_one_is_turned_away(self):
         self.assertFalse(self.connect(with_cert=False))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -302,7 +302,8 @@ class Heartbeats(unittest.TestCase):
     def test_a_position_from_another_system_is_ignored(self):
         other = Message("GLOBAL_POSITION_INT", 2, 1, lat=0, lon=0, relative_alt=0, alt=0)
         mine = Message("GLOBAL_POSITION_INT", 1, 1, lat=int(57.1553e7), lon=int(-2.078e7), relative_alt=30000, alt=40000)
-        east, north, rel, _ = self.drone.place(Link([other, mine]))
+        with mock.patch.object(self.drone, "HERE_MAP", self.drone.geo.centre_of("aberdeen")):   # whatever place is flown now
+            east, north, rel, _ = self.drone.place(Link([other, mine]))
         self.assertAlmostEqual(rel, 30.0)
         self.assertLess(abs(east) + abs(north), 1.0)
 

@@ -1,0 +1,17 @@
+<?xml version="1.0" ?>
+<!-- Gazebo Fuel's OpenRobotics/Rescue Randy Sitting (CC0), without its download of a SubT proximity detector and its
+     thermal-camera plugin, which this simulator has no use for (see ../SOURCES.md) -->
+<sdf version="1.9">
+  <model name="rescue_randy_sitting">
+    <static>true</static>
+    <link name="link">
+      <pose>0 0 -0.623996 0 0 0</pose>
+      <collision name="collision">
+        <geometry><mesh><uri>meshes/rescue_randy.dae</uri></mesh></geometry>
+      </collision>
+      <visual name="visual">
+        <geometry><mesh><uri>meshes/rescue_randy.dae</uri></mesh></geometry>
+      </visual>
+    </link>
+  </model>
+</sdf>

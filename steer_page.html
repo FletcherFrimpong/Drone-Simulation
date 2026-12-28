@@ -22,6 +22,8 @@ button,.tap{cursor:pointer;user-select:none;-webkit-user-select:none}
 #strip{position:absolute;left:0;top:0;bottom:0;width:19%;min-width:120px;background:rgba(150,150,155,.42);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);padding:18px 14px;display:flex;flex-direction:column}
 .badge{align-self:flex-start;border:1.5px solid #fff;border-radius:7px;padding:6px 12px;font-weight:700;font-size:11px;letter-spacing:.06em}
 #strip .amber{color:#ffd45a;font-weight:700;font-size:10.5px;letter-spacing:.08em;margin:18px 0 16px}
+#strip .amber.low{color:#ffb020}#strip .amber.red{color:#ff5a4a}
+.badge.landed{margin-top:8px;border-color:#59d37a;color:#59d37a}.badge[hidden]{display:none}
 #strip small{font-size:8px;letter-spacing:.12em;color:#eee;display:block;margin-bottom:5px}
 #strip .lvl{height:2px;background:rgba(255,255,255,.35);position:relative;margin-bottom:10px}
 #strip .lvl:after{content:"";position:absolute;left:0;top:0;height:2px;width:var(--w,0%);background:#fff}
@@ -152,16 +154,46 @@ body.tourcap:not(.film) #film .title, body.tourcap:not(.film) #film .tel{display
 body.tourcap:not(.film) #film .spot{bottom:26px;left:calc(19% + 81% / 2)}
 body.tourcap:not(.film) #film .spot b{font-size:22px}
 body.tourcap:not(.film) #film .spot span{font-size:11px}
+/* the place picker */
+#pick{position:absolute;inset:0;z-index:30;border-radius:26px;background:rgba(11,11,12,.97);display:grid;grid-template-rows:auto auto 1fr;padding:22px 26px 18px 82px;gap:14px}
+#pick[hidden]{display:none}
+#pick .ph{display:flex;align-items:flex-start;justify-content:space-between}
+#pick .ph b{display:block;font-size:20px;font-weight:700}#pick .ph span{color:#8b8b90;font-size:12px;margin-top:4px;display:block}
+#pclose{width:34px;height:34px;border-radius:10px;background:#1b1b1d;display:grid;place-items:center;font-size:15px;color:#c9c9cd}
+#pq{width:100%;background:#1b1b1d;border:1px solid #2c2c30;border-radius:12px;padding:11px 14px;color:#f2f2f3;font:13px Inter,-apple-system,sans-serif;outline:none}
+#pq:focus{border-color:#5b8dff}
+#pick .pbody{display:grid;grid-template-columns:190px 1fr;gap:16px;min-height:0}
+#pcountries{overflow:auto;display:flex;flex-direction:column;gap:2px;padding-right:4px}
+#pcountries div{padding:8px 12px;border-radius:9px;color:#c9c9cd;font-size:12.5px}
+#pcountries div.on{background:#5b8dff;color:#fff;font-weight:600}
+#pcountries div:not(.on):hover{background:#1b1b1d}
+#pcities{overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;align-content:start}
+#pcities h4{grid-column:1/-1;margin:0;font-size:11px;letter-spacing:.1em;color:#8b8b90;font-weight:600}
+#pcities .pc{background:#1b1b1d;border:1px solid #232327;border-radius:14px;padding:13px 14px}
+#pcities .pc:hover{border-color:#5b8dff}
+#pcities .pc b{display:block;font-size:14px}#pcities .pc span{display:block;color:#8b8b90;font-size:11px;margin-top:3px;line-height:1.35}
+#pcities .pc em{display:inline-block;margin-top:9px;font-style:normal;font-size:9.5px;font-weight:700;letter-spacing:.06em;color:#8b8b90}
+#pcities .pc em.ok{color:#59d37a}#pcities .pc.here{border-color:#59d37a}
+#pmsg{grid-column:1/-1;color:#ffb02e;font-size:12px}
+#pstatus{position:absolute;inset:0;border-radius:26px;background:rgba(11,11,12,.98);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:0 120px}
+#pstatus[hidden]{display:none}
+#pstatus b{font-size:18px}#pstatus span{color:#8b8b90;font-size:12px;max-width:520px;line-height:1.5}
+#pstatus .bar{width:260px;height:3px;border-radius:2px;background:#232327;overflow:hidden}
+#pstatus .bar i{display:block;width:35%;height:100%;background:#5b8dff;animation:slide 1.4s ease-in-out infinite}
+#pstatus.bad .bar{display:none}#pstatus.bad b{color:#ffb02e}
+#pstatus .tap{border:1px solid #3a3a3f;border-radius:10px;padding:8px 16px;font-weight:600}
+@keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(290%)}}
 </style></head><body><div id="back"></div>
 <div id="fit"><div id="board">
  <div id="rail"><b>R101</b>
   <i class="tap" data-c="home" title="Fly home (H)"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9H4z"/></svg></i>
   <i class="tap" id="railview" title="Switch view (V)"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 16l5-5 4 4 3-3 6 6"/></svg></i>
+  <i class="tap" id="railplace" title="Choose where to fly (P)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 3 2.8 15 0 18M12 3c-2.8 3-2.8 15 0 18"/></svg></i>
   <span class="push"></span>
   <i class="tap" data-c="land" title="Land (L)"><svg viewBox="0 0 24 24"><path d="M12 3v9M6.5 7a8 8 0 1011 0"/></svg></i></div>
 
  <div id="video" class="card"><div id="g3d"><span id="g3dmsg">Loading the real city…</span></div><div class="grid"></div>
-  <div id="strip"><span class="badge" id="badge">LIVE</span><div class="amber" id="amber">CONNECTING</div>
+  <div id="strip"><span class="badge" id="badge">LIVE</span><span class="badge landed" id="landed" hidden>ON THE GROUND</span><div class="amber" id="amber">CONNECTING</div>
    <small>TILT</small><div class="lvl" id="lvl"></div><span class="chip" id="tilt" style="--c:#fff;align-self:flex-start;margin-bottom:16px">0°</span>
    <div><span class="chip tap" data-c="takeoff" title="Take off" style="--c:#ff5a4d">T</span><span class="chip tap" data-c="land" title="Land" style="--c:#59d37a">L</span><br><span class="chip tap" data-c="home" title="Fly home" style="--c:#5b8dff">H</span><span class="chip tap" data-c="hold" title="Stop and hold (Space)" style="--c:#f2d64b">␣</span></div>
    <div id="hist"><span id="hval">H 0.0</span><svg viewBox="0 0 100 46" preserveAspectRatio="none"><path id="hpath" d="M0 46H100z" fill="#fff"/></svg></div></div>
@@ -169,7 +201,7 @@ body.tourcap:not(.film) #film .spot span{font-size:11px}
   <div id="film"><div class="title"><b>Aberdeen beach, by drone</b><span>PX4 autopilot · Gazebo simulation · flying a real-city route</span></div><div class="tel"><div>HEIGHT<b id="fh">0 m</b></div><div>SPEED<b id="fs">0 m/s</b></div><div>BATTERY<b id="fb">100%</b></div></div><div class="spot" id="fspot"><b id="fspotb"></b><span id="fspots"></span></div></div>
   <div id="topr"><div class="tap" id="snd" title="Sound on or off (M)">SOUND</div><div class="tap" data-c="hold" title="Stop and hold (Space)"><s></s>HOLD</div><div><u></u><span id="timer">00:00</span></div></div></div>
 
- <div id="info" class="card"><h2>X500 Quadcopter</h2><p>Simulated · Aberdeen beach, live feed</p>
+ <div id="info" class="card"><h2>X500 Quadcopter</h2><p id="where">Simulated · Aberdeen beach, live feed</p>
   <svg class="dr" viewBox="0 0 56 26"><path d="M4 6h14M38 6h14M11 6v5M45 6v5M11 11h34l-5 6H16zM22 17l-3 6M34 17l3 6" stroke-width="1.6"/></svg>
   <div class="line">Battery status<b class="amber" id="bat">–</b></div><small id="motors">waiting for the drone</small><span id="newbat" class="tap" hidden>FIT A FULL BATTERY</span>
   <div class="sigs"><div class="sig"><em>GPS</em><i id="gpsbar"></i></div><div class="sig"><em>BAT</em><i id="batbar"></i></div></div>
@@ -195,5 +227,11 @@ body.tourcap:not(.film) #film .spot span{font-size:11px}
  <div id="comp" class="card"><div id="deg">–</div>
   <div id="dial"><u></u><b style="left:50%;top:14%;transform:translateX(-50%)">N</b><b style="left:50%;bottom:14%;transform:translateX(-50%)">S</b><b style="left:15%;top:50%;transform:translateY(-50%)">W</b><b style="right:15%;top:50%;transform:translateY(-50%)">E</b><i id="needle"></i></div>
   <small id="coords">–</small></div>
+ <div id="pick" hidden>
+  <div class="ph"><div><b>Choose where to fly</b><span id="pnow">–</span></div><i class="tap" id="pclose" title="Close (Esc)">✕</i></div>
+  <input id="pq" placeholder="Search any city, town or landmark in the world" autocomplete="off" spellcheck="false">
+  <div class="pbody"><div id="pcountries"></div><div id="pcities"></div></div>
+  <div id="pstatus" hidden><b id="pstage">–</b><div class="bar"><i></i></div><span id="psub"></span><div class="tap" id="pback" hidden>Back to the list</div></div>
+ </div>
 </div></div>
-<script src="/gkey.js"></script><script src="/steer_page.js"></script></body></html>
+<script src="/gkey.js"></script><script src="/landing_view.js"></script><script src="/steer_page.js"></script><script src="/team_layer.js"></script><script src="/join_layer.js"></script><script src="/finds_layer.js"></script><script src="/fleet_layer.js"></script><script src="/search_layer.js"></script><script src="/export_layer.js"></script></body></html>

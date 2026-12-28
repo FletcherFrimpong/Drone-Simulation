@@ -1,0 +1,41 @@
+{
+ "place": "tokyo",
+ "title": "School trip: four pupils missing at the head count",
+ "brief": {
+  "last_seen": {
+   "lat": 35.6797,
+   "lon": 139.759
+  },
+  "description": "Four pupils missed the head count at the coach park (the take-off spot). One may be hurt and lying down, one is sitting, one is on their phone. They could be anywhere in the garden: no direction known.",
+  "area": [
+   [
+    35.677357,
+    139.756128
+   ],
+   [
+    35.677357,
+    139.761872
+   ],
+   [
+    35.682043,
+    139.761872
+   ],
+   [
+    35.682043,
+    139.756128
+   ]
+  ]
+ },
+ "people": {
+  "seed": "school-1",
+  "count": 4
+ },
+ "time_limit_min": 45,
+ "scoring": {
+  "found": 100,
+  "per_minute": 1,
+  "false_alarm": 20,
+  "dismissed": 50,
+  "coverage": 60
+ }
+}

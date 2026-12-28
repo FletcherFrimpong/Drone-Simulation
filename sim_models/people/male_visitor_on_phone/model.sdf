@@ -1,0 +1,15 @@
+<?xml version="1.0" ?>
+<!-- Gazebo Fuel's OpenRobotics/MaleVisitorOnPhone (CC BY 4.0, Open Robotics), pointing at its own files (see ../SOURCES.md) -->
+<sdf version="1.9">
+  <model name="male_visitor_on_phone">
+    <static>true</static>
+    <link name="body">
+      <visual name="visual">
+        <geometry><mesh><uri>meshes/MaleVisitorStatic.obj</uri></mesh></geometry>
+      </visual>
+      <collision name="collision">
+        <geometry><mesh><uri>meshes/MaleVisitorStatic_Col.obj</uri></mesh></geometry>
+      </collision>
+    </link>
+  </model>
+</sdf>

@@ -1,0 +1,42 @@
+{
+ "place": "tokyo",
+ "title": "Lost walker, Imperial Palace outer garden",
+ "brief": {
+  "last_seen": {
+   "lat": 35.680061,
+   "lon": 139.759
+  },
+  "description": "One man, about 75, light grey T-shirt and blue jeans. He has dementia and was last seen walking north across the lawns towards the moat. He may have fallen and be lying down.",
+  "area": [
+   [
+    35.680151,
+    139.757233
+   ],
+   [
+    35.680151,
+    139.760326
+   ],
+   [
+    35.681953,
+    139.760326
+   ],
+   [
+    35.681953,
+    139.757233
+   ]
+  ]
+ },
+ "people": {
+  "seed": "walker-1",
+  "count": 1,
+  "inside_area": true
+ },
+ "time_limit_min": 20,
+ "scoring": {
+  "found": 100,
+  "per_minute": 2,
+  "false_alarm": 25,
+  "dismissed": 50,
+  "coverage": 30
+ }
+}

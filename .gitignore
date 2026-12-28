@@ -5,7 +5,7 @@ PX4-Autopilot/
 .camvenv/
 __pycache__/
 .ruff_cache/
-# Secrets: the Google Maps key for the cockpit's Google views
+# Secrets: the Google Maps key for the "Real city" view
 .google_maps_key
 *.key
 .env
@@ -19,8 +19,79 @@ survey/shots/
 survey/zones/*.jpg
 # Logs
 *.log
+# audit.py's log (also covered by *.log) and flightlog.py's flight records: they name people
+audit.log
+flights/
 # Claude Code's own folder (worktrees, settings)
 /.claude/
 
 # tak_certs.py: the team CA key and each person's private key: never commit
 certs/
+# made by the cockpit's place picker (switch_place.py): each person's own places and where they are flying now
+place.txt
+switch_status.json
+switch.log
+switch_build.log
+/*_start_pose.txt
+!/aberdeen_start_pose.txt
+/places/*.json
+!/places/aberdeen.json
+!/places/cities.json
+
+# Google 3D recorded into the iTAK video: local use only, never published (Google Maps terms)
+eye_stream.py
+
+# detector.py: its own Python (.detvenv, a link in worktrees), the YOLO weights, and the pictures of people it found
+.detvenv
+.detvenv/
+models/
+models
+finds/
+# the cockpit's finds threshold and pictures-needed (tak_finds.py), each Mac its own
+finds_settings.json
+finds_settings.tmp
+# more drones (start_drone.sh): each one's PX4 folder and its camera model, made fresh from sim_models/x500_feed
+/px4_drone*/
+/sim_models/x500_feed_[0-9]*/
+# people.py / people_spawn.py: where each place's people stand, made at every start from the place's map data
+/people_*.json
+/people_*.sdf
+people.log
+
+# export.py: the CalTopo connect key for live tracking (a secret: never commit)
+caltopo.txt
+# exercise.py: each training exercise's record (it holds where the people were hidden)
+exercise_*.json
+# thermal.py: drones 1+ thermal models, the warm copies of the people, and the thermal pictures with warm spots
+/sim_models/x500_thermal_[0-9]*/
+/sim_models/people_warm/
+thermal_finds/
+
+# tak_packages.py: what the phones asked for on 8443
+packages.log
+
+# tak_join.py: Scan to watch link requests (tokens cut to 6 characters)
+join.log
+
+# launcher.py: drones added while the session runs
+fleet_count.txt
+launcher.log
+
+# nofly.py: the no-fly zones drawn in the command view
+nofly_zones.json
+nofly_zones.tmp
+
+# verify_live.py: screenshots of the live pages, the proof a task works
+proof/
+
+# Kept on this Mac, not published: the Street View survey, the wall pictures painted from it, research notes and design mock-ups
+/textures/
+/survey/
+/research_notes/
+/reports/
+/designs/
+ai_walls.py
+# .venv as a link, in a worktree
+.venv
+# a personal study plan, not part of the simulator
+THE_WAY.html

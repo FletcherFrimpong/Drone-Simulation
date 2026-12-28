@@ -1,4 +1,4 @@
-"""Builds the X500 drawn in the cockpit's Google 3D views, from the same mesh files Gazebo uses.
+"""Builds the X500 drawn in Google's "Real city" view, from the same mesh files Gazebo uses.
 
     maps/drone_body.glb   frame, legs and motors (everything that doesn't spin)
     maps/prop_ccw.glb     one propeller, centred on its motor shaft (rotors 0 and 1 turn counter-clockwise)

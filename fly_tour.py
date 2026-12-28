@@ -65,6 +65,8 @@ def upload(link, mission):
 
 
 def main():
+    if geo.current_place() != "aberdeen":           # the route is Aberdeen beach's: elsewhere it would fly blind
+        sys.exit(f"the tour flies Aberdeen beach, but the simulator is at {geo.current_place()}: choose Aberdeen in the cockpit (P)")
     place = geo.centre_of("aberdeen")
     link = mavutil.mavlink_connection("udpin:0.0.0.0:14540", source_system=254)
     if not link.wait_heartbeat(timeout=10):

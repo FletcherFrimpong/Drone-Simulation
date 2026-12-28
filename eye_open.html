@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Drone eye (open)">
+<meta name="theme-color" content="#000">
+<title>Drone eye (open map)</title>
+<!--
+  The drone's eye drawn from open data only, so this view MAY be recorded and streamed (open_stream.py does), unlike
+  Google's 3D in eye.html. What it is built from, and on what terms:
+  - MapLibre GL JS 5.24.2 (BSD-3-Clause, https://github.com/maplibre/maplibre-gl-js/blob/main/LICENSE.txt), pinned
+    and checked by its SRI hash so a changed file on the CDN is refused rather than run.
+  - OpenFreeMap's "liberty" style and vector tiles (https://openfreemap.org, terms https://openfreemap.org/tos/): free,
+    no key, no view limits. Map data © OpenStreetMap contributors (ODbL, https://www.openstreetmap.org/copyright),
+    tiles © OpenMapTiles; both must be credited, also in video (their attribution section says so).
+  - Terrain: AWS Terrain Tiles, terrarium format (https://registry.opendata.aws/terrain-tiles/, no account or key).
+    Sources and credits: https://github.com/tilezen/joerd/blob/master/docs/attribution.md (USGS 3DEP/SRTM/GMTED2010,
+    NOAA ETOPO1 and regional sources).
+  The credits line (bottom right) must stay visible: the readout is at the top so nothing covers it.
+-->
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.css"
+      integrity="sha384-uTttxo/aOKbdE5RlD/SPzSDoDmNvGlUYPjONi2MN/b7c9HPSvW07OIuyP7uL6jxK" crossorigin="anonymous">
+<script src="https://unpkg.com/maplibre-gl@5.24.2/dist/maplibre-gl.js"
+        integrity="sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF" crossorigin="anonymous"></script>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #fff; font: 13px -apple-system, system-ui, sans-serif; overflow: hidden; }
+  #map { position: fixed; inset: 0; }
+  #hud { position: fixed; top: max(8px, env(safe-area-inset-top)); left: 8px; right: 8px; display: flex; gap: 6px; flex-wrap: wrap; pointer-events: none; z-index: 2; }
+  #hud span { background: rgba(0,0,0,.55); border-radius: 8px; padding: 4px 8px; font-variant-numeric: tabular-nums; }
+  #live.on { background: #1f7a3a; } #live.off { background: #8a2a1f; }
+  #msg { position: fixed; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; color: #ccc; z-index: 1; pointer-events: none; }
+  /* the credits are part of the picture when it is recorded: kept open and readable at 640x360 */
+  .maplibregl-ctrl-attrib { font-size: 10px; background: rgba(255,255,255,.75) !important; }
+</style>
+</head><body>
+<div id="map"></div>
+<div id="msg">Starting the open 3D map…</div>
+<div id="hud"><span id="live" class="off">NO SIGNAL</span><span id="alt">— m</span><span id="spd">— m/s</span><span id="hdg">—°</span></div>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const deg = a => ((a % 360) + 360) % 360;
+const LOOK_DOWN = 25;      // degrees below the horizon, as the drone's camera in the simulator (and eye.html) looks
+const POLL = 100;          // ms between readings from the cockpit
+const STYLE = 'https://tiles.openfreemap.org/styles/liberty';
+const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
+// OpenFreeMap's own tiles already credit "OpenFreeMap © OpenMapTiles Data from OpenStreetMap": only the terrain is added
+const CREDITS = ['<a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank">terrain: AWS Terrain Tiles (USGS, NOAA and others)</a>'];
+let map = null, want = null, now = null, vel = null, lastTick = 0, lastSeen = 0, shownAt = '';
+
+function start() {
+  if (!window.maplibregl) { $('msg').textContent = 'Could not load the map library (MapLibre) from unpkg.com.'; return; }
+  map = new maplibregl.Map({
+    container: 'map', style: STYLE, center: [0, 0], zoom: 2, pitch: 90 - LOOK_DOWN,
+    maxPitch: 85,                    // the camera looks 25° below the horizon: past MapLibre's usual 60° limit
+    centerClampedToGround: false,    // the camera is placed from the drone's own height, not pulled down to the ground
+    interactive: false, attributionControl: false, fadeDuration: 0,
+  });
+  // compact: false, so the full credits are always drawn, also in the recorded video
+  map.addControl(new maplibregl.AttributionControl({ compact: false, customAttribution: CREDITS }), 'bottom-right');
+  map.on('style.load', () => {
+    map.addSource('dem', { type: 'raster-dem', tiles: [DEM], encoding: 'terrarium', tileSize: 256, maxzoom: 15 });
+    map.setTerrain({ source: 'dem', exaggeration: 1 });
+    map.setSky({ 'sky-color': '#7fb2e6', 'horizon-color': '#dfe9f3', 'fog-color': '#e8eef4', 'sky-horizon-blend': 0.6,
+                 'horizon-fog-blend': 0.6, 'fog-ground-blend': 0.4, 'atmosphere-blend': 0.6 });
+    // liberty draws buildings in 3D from zoom 14 up; solid, so they read on a small phone or video
+    if (map.getLayer('building-3d')) map.setPaintProperty('building-3d', 'fill-extrusion-opacity', 1);
+    // a camera's view, not a street map: shop icons, road numbers and one-way arrows only clutter it (street and
+    // place names stay, they help a searcher say where something is)
+    for (const l of map.getStyle().layers)
+      if (/^(poi_|road_one_way_arrow|highway-shield|road_shield)/.test(l.id)) map.setLayoutProperty(l.id, 'visibility', 'none');
+    $('msg').textContent = 'Waiting for the drone…';
+    requestAnimationFrame(glide);
+  });
+  map.on('error', e => { if (!want) $('msg').textContent = 'Map: ' + ((e.error && e.error.message) || 'error'); });
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/pose', { cache: 'no-store' });
+    const p = await r.json();
+    if (p.link && p.lat) {
+      want = p; lastSeen = performance.now();
+      // the autopilot's own speeds, so the view carries on smoothly between readings
+      const mLat = 1 / 111320, mLon = mLat / Math.cos(p.lat * Math.PI / 180);
+      vel = { lat: (p.vn || 0) * mLat, lon: (p.ve || 0) * mLon, h: p.climb || 0, turn: p.yaw_rate || 0, at: performance.now() };
+      $('alt').textContent = `${p.height.toFixed(0)} m`;
+      $('spd').textContent = `${(p.speed || 0).toFixed(1)} m/s`;
+      $('hdg').textContent = `${deg(p.heading).toFixed(0)}°`;
+    }
+  } catch (e) { /* the Mac is out of reach for a moment: the next reading will do */ }
+  const live = performance.now() - lastSeen < 2000;
+  $('live').textContent = live ? 'LIVE' : 'NO SIGNAL';
+  $('live').className = live ? 'on' : 'off';
+  setTimeout(poll, POLL);
+}
+
+// The same smoothing and the same eye as eye.html: only the last step (telling the map) differs
+function glide() {
+  requestAnimationFrame(glide);
+  if (!map || !want) return;
+  if ($('msg').style.display !== 'none') $('msg').style.display = 'none';
+  const t = performance.now(), gap = Math.min(0.25, (t - (lastTick || t)) / 1000); lastTick = t;
+  const w = want, n = now || (now = { ...w }), f = 1 - Math.exp(-gap / 0.08);
+  const ahead = vel ? Math.min(0.5, (t - vel.at) / 1000) : 0;
+  n.lat += (w.lat + (vel ? vel.lat * ahead : 0) - n.lat) * f;
+  n.lon += (w.lon + (vel ? vel.lon * ahead : 0) - n.lon) * f;
+  n.height += (w.height + (vel ? vel.h * ahead : 0) - n.height) * f;
+  n.heading += (((w.heading + (vel ? vel.turn * ahead : 0) - n.heading) % 360 + 540) % 360 - 180) * f;
+  n.pitch = (n.pitch || 0) + ((w.pitch || 0) - (n.pitch || 0)) * f;
+  // the eye: the drone's height above sea level, as the terrain tiles count heights (as eye.html does for Google)
+  let eye = (w.amsl != null ? w.amsl - w.height : 10) + n.height + 0.25;
+  // the simulator's take-off height and the open terrain may disagree by a few metres: never look from underground
+  const ground = map.queryTerrainElevation ? map.queryTerrainElevation([n.lon, n.lat]) : null;
+  if (ground != null) eye = Math.max(eye, ground + 2);
+  const look = Math.max(20, Math.min(85, 90 - LOOK_DOWN + n.pitch));    // degrees from straight down
+  // MapLibre ignores a camera told the same place again, but working out a new one costs: only when it has moved
+  const key = [Math.round(n.lat * 5e6), Math.round(n.lon * 5e6), Math.round(eye * 50), Math.round(deg(n.heading) * 10), Math.round(look * 10)].join();
+  if (key === shownAt) return;
+  shownAt = key;
+  // roll 0 (a level camera, as eye.html): MapLibre takes a missing roll as "not a number" and its view breaks for good
+  map.jumpTo(map.calculateCameraOptionsFromCameraLngLatAltRotation([n.lon, n.lat], eye, deg(n.heading), look, 0));
+}
+
+document.addEventListener('visibilitychange', () => { lastTick = 0; });
+start();
+poll();
+</script>
+</body></html>
