@@ -10,15 +10,19 @@ moves the whole simulator to any other city.
 ![The command view during a three-drone search of a park in Tokyo](docs/media/command-view.jpg)
 
 Above: the command view (`http://localhost:8091/command`) with three simulated drones searching a park, each flying
-its own strip. Satellite map © Google. The camera panel shows the open map view (OpenStreetMap) because Google's free
-daily 3D allowance had run out when the picture was taken; with allowance left it shows Google's 3D city.
+its own strip, and the selected drone's camera view on the right. Satellite map and 3D city © Google.
+
+![One drone's cockpit during the same search](docs/media/cockpit-search.jpg)
+
+One drone's cockpit during the same search: the strip it is flying, how much is covered, and the finds waiting to be
+checked. 3D city and small map © Google.
 
 ## The cockpit
 
 Everything you see in the cockpit comes from Google: the 3D city in both views (**Drone**, following from just behind,
 and **Camera**, what the drone's own camera sees) and the satellite map in the corner. Gazebo runs unseen underneath,
-for the physics: a 1.4 km square copy of the beach built from open map data, with plain flat ground at sea level out to
-10 km, so you can fly anywhere in that range.
+for the physics: a 1.4 km square copy of the place with solid buildings, built from open map data, and the real
+ground heights out to 10 km, so you can fly anywhere in that range.
 
 ![The cockpit flying over Aberdeen's Beach Ballroom](docs/media/tour-preview.gif)
 
@@ -58,9 +62,13 @@ Or one at a time:
 The cockpit needs a Google Maps key (see [Safety settings](#safety-settings)); without one it says so and shows no
 picture. V switches between the Drone and Camera views; click the small map to zoom it.
 
-The simulator flies the plain X500, with no camera of its own: nothing needs Gazebo's pictures, and rendering them took
-most of a CPU core and the graphics chip away from the browser, which made the Google view stutter. The propellers are
-drawn as see-through motion-blur discs while the motors run, as a camera sees blades turning 100 times a second.
+The cockpit's own pictures never come from Gazebo. When the video tools are installed (see setting up), the simulated
+X500 also carries a camera that Gazebo renders for the person detector and for the team's video; without them it flies
+the plain X500 and everything else still works. The propellers are drawn as see-through motion-blur discs while the
+motors run, as a camera sees blades turning 100 times a second.
+
+**Another place.** Open the place picker in the cockpit, choose a city from the list or search for anywhere else, and
+the simulator builds that place (a minute or two the first time) and restarts there (`switch_place.py`).
 
 The page has sound (rotors, wind, surf near the shore), made in the browser from the drone's readings. It starts at
 your first click or key press; the SOUND button or the M key switches it off and on.
@@ -126,8 +134,23 @@ so a plain unencrypted server does not work with it.
   to be the drone.
 - **Limits:** phones must be on the same network as this computer. For a team on mobile data, port 8089 has to be
   reachable from the internet, or run a TAK server (for example OpenTAKServer) on a small cloud machine. Live positions
-  of people are personal data: tell the team what is shared and keep it only as long as needed. Tested with stand-in
-  clients; iTAK's own import of the connection file is still to be confirmed on a phone.
+  of people are personal data: tell the team what is shared and keep it only as long as needed.
+
+Beyond positions, the hub shares the whole search with the phones:
+
+- **Easier sign-up.** One QR scan signs a phone up with its own certificate (`tak_enroll.py`, port 8446: see
+  `ENROLL.md`), and a "scan to watch" link lets a newcomer join as a viewer (`tak_join.py`, port 8097).
+- **Tasking from a phone.** With `picture.py --lan --tasking`, people named in `certs/taskers.txt` can drop a marker
+  named `GOTO`, or send the drone a chat line (`goto me`, `hold`, `land`, `rtl`), and draw a search area. Every task is
+  checked against the safety rules and answered in chat (`tak_tasking.py`). `certs/roles.txt` says who may ask and who
+  may approve a search (`roles.py`).
+- **Searches and finds.** The planned lines and the area covered so far show on every phone (`tak_search.py`). Each
+  find arrives as a marker with its picture (`tak_packages.py`, port 8443).
+- **Chat and alerts.** The command view's chat reaches the team or one person directly, and Alert all sends an
+  emergency to every phone.
+- **Video.** The drone's marker carries a live video stream on port 8554: the simulator's camera (`video.py`) or the
+  same view drawn from open map data (`open_stream.py`). Google's 3D city is never recorded or sent on; `eye.py` lets
+  a phone draw it for itself in its own browser on port 8093.
 
 ## Rebuild the world
 
@@ -177,6 +200,9 @@ and the cockpit; the start scripts have not been tried there.
 2. Gazebo Harmonic from Homebrew: `gz-sim8`.
 3. `.venv` (world builder, cockpit, team sharing): `uv venv .venv && uv pip install --python .venv/bin/python -r requirements.txt`,
    then `.venv/bin/python -m playwright install chromium`.
+4. Optional, for the drone's camera, video and person detector: `brew install ffmpeg mediamtx`, the camera
+   environment `.camvenv`, a Python that can see Gazebo's message tools (see the top of `video.py`), and the detector's `.detvenv` and model
+   (`requirements-detector.txt` and the top of `detector.py`).
 
 ## Safety settings
 
@@ -199,6 +225,13 @@ Tiles APIs, and set a budget alert.
 | 8092 | `picture.py`'s list of everyone on the map | This computer |
 | 8088 | `picture.py`, plain TCP | This computer |
 | 8089 | `picture.py`, encrypted, for phones (`--lan`) | Phones with a team certificate, on the same network |
+| 8101 and up | The cockpits of drones 2, 3 and so on | This computer |
+| 8093 | `eye.py`, the drone's view for a phone's browser | The same network; it shows, it cannot fly |
+| 8094 | `detector.py`'s latest detections | This computer |
+| 8443 | Find pictures for the phones | Phones with a team certificate |
+| 8446 | One-scan sign-up (`tak_enroll.py`) | The same network, with a one-time invitation |
+| 8097 | Scan-to-watch links (`tak_join.py`) | The same network, with a one-time link |
+| 8554 | The drone's video (mediamtx) | The same network |
 
 ## Data and what may be shared
 
@@ -226,8 +259,7 @@ buildings stand below street level) were written from looking at the area, inclu
   Mac.
 - Google's free tier has a daily allowance for the 3D view. When it runs out the command view says so on each camera
   panel and shows the open map view for the first drone instead; the cockpit's 3D view stays empty until it resets.
-- Outside the 1.4 km square the ground is flat, at sea level, and nothing on it is solid: the drone flies through
-  Google's buildings and hills there.
+- Outside the 1.4 km square nothing on the ground is solid: the drone flies through Google's buildings there.
 - The cockpit needs the internet and a Google Maps key to show anything; Google bills per map load (one person flying
   normally stays within the free monthly allowance).
 - Google's map can't animate parts of a model, so the propeller blur is a still picture. Swapping between turned
